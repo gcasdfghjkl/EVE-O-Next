@@ -1,0 +1,19 @@
+[package]
+name = "eve-o-preview-robin"
+version = "1.0.6"
+edition = "2021"
+authors = ["black meow cat"]
+license = "WTFPL"
+repository = "https://github.com/gcasdfghjkl/EVE-O-Next"
+description = "Pure native Rust x64 companion DLL for EVE-O Next (DX11 FPS limiter & Wwise selective audio mute)"
+
+[lib]
+name = "eve_o_preview_robin"
+crate-type = ["cdylib"]
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"

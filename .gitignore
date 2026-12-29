@@ -1,0 +1,18 @@
+# Rust / Cargo build outputs
+**/target/
+**/*.rs.bk
+*.pdb
+
+# Built binaries & local runtime extraction (published via GitHub Releases)
+/dist/
+/robin-rs/Eve-O-Preview.Robin.dll
+**/Runtime/
+**/Cache/
+**/Profiles/
+*.global.json
+*.tmp
+.selftest_tmp_*
+
+# Archived experimental prototype & scratch benchmarks
+/dotnet/
+/benchmark/

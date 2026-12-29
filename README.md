@@ -1,0 +1,158 @@
+# EVE-O Next
+
+> **纯 Rust 原生单文件 EVE Online 多开实时预览、瞬时热键轮换与战术增强工具（Windows 10 / 11 x64）**
+>
+> **Author**: `black meow cat` · **Version**: `v1.0.6` · **License**: `WTFPL`
+
+[![Version](https://img.shields.io/badge/version-v1.0.6-38bdf8?style=flat-square)](https://github.com/gcasdfghjkl/EVE-O-Next/releases)
+[![Engine](https://img.shields.io/badge/engine-100%25%20Pure%20Rust%20x64-f97316?style=flat-square)](https://www.rust-lang.org/)
+[![Platform](https://img.shields.io/badge/platform-Windows%2010%20%2F%2011%20x64-0ea5e9?style=flat-square)](#快速上手-quick-start)
+[![Footprint](https://img.shields.io/badge/single--file-~1.44%20MB%20EXE-10b981?style=flat-square)](#性能与资源指标实测)
+[![License](https://img.shields.io/badge/license-WTFPL-a855f7?style=flat-square)](./LICENSE)
+
+---
+
+## 项目简介 (Introduction)
+
+**EVE-O Next** 是受 EVE Online 社区经典多开工具 **EVE-O Preview** 启发，由 **`black meow cat`** 使用 **100% 纯原生 Rust（`Win32` / `DWM` / `WASAPI`）+ 离线单文件 `WebView2` 战术指挥界面** 从零完全重写（Clean-room Rewrite）的新一代多客户端窗口管理与战术辅助工具。
+
+针对高分辨率多显示器（如 `2K + 4K` 混排无边框全屏）与重度多开场景下的切窗延迟、内存驻留与本地日志膨胀痛点，**EVE-O Next** 彻底摒弃了传统的 `.NET` / `Avalonia` / `SkiaSharp` / `WPF` / `WinForms` 图形框架与 `SQLite` 数据库落盘机制：
+
+- **真正单文件便携（`~1.44 MB` 单个 `.exe`）**：**零 `.NET` 运行时依赖**、零外挂散落 DLL。内置网页界面、高清多尺寸图标与 `287 KB` 纯 Rust 原生 DX11/Wwise 伴生模块（仅在开启限帧或单音效静音时按需哈希释放，关闭时**零释放、零注入**）。
+- **托盘挂机零浏览器内存**：打开设置时按需挂载系统内置 `Edge WebView2`；**一旦关闭设置窗口收起到系统托盘，所有 `msedgewebview2.exe` 渲染子进程立即 100% 销毁归零（`~300 MB → 0 MB`）**，仅留 `~2 MB`（7 开实时缩略图下仅 `~10.8 MB`）纯原生 Win32/DWM 引擎静默运行。
+- **零 SQLite 磁盘膨胀（`380+ MB → 0 MB`）**：纯内存流式增量追踪 EVE 本地战斗与聊天日志（句柄常驻化，实测吞吐 `600,000+ 行/秒`），告别上百兆 `Combat.sqlite` 反复全表扫描占满单核 CPU。
+
+---
+
+## 核心特性 (Key Features)
+
+### 1. 瞬时无边框全屏切窗与防吞键轮换引擎
+- **确定性逻辑轮换游标 + 连按消息队列合并**：专为多屏 `2560×1440` / `3840×2160` 无边框全屏 DX11 交换链切换优化——无视切窗过渡期 `GetForegroundWindow()` 短暂滞后或返回 `0`，**连续快速按键 `N` 次严格前进 `N` 步，绝不吞键、绝不跳回首账号**，并合并积压热键消息直接切向最终目标，消除中间客户端反复闪屏。
+- **`< 0.3 ms` 缩略图激活边框同步重绘**：按下热键瞬间立即通过 `UpdateWindow` 同步翻转目标缩略图高亮边框，视觉反馈零定时器延迟、零回闪。
+- **独立实时热键线程与全键位录制**：`WH_KEYBOARD_LL` / `WH_MOUSE_LL` 运行于独立实时消息泵线程，并内置 `GetAsyncKeyState` 物理状态自愈（彻底解决锁屏 / UAC 丢失松键事件导致的热键假死）；支持全键盘组合键、小键盘运算符以及**鼠标中键/侧键（`MButton` / `XButton1` / `XButton2`）**直接录制。
+- **智能账号关联**：自动将尚未进游戏的 EVE 登录器窗口按账号与角色绑定纳入轮换队列，从浏览器/聊天软件切回时优先回到刚驾驶的舰船。
+
+### 2. 原生 DWM 硬件合成缩略图与多屏停靠区 (Regions)
+- **零拷贝 DWM 实时预览**：支持自由缩放、透明度调节、宽高比锁定（黑边居中）、9 宫格悬停放大（Hover Zoom）、磁性边缘吸附（按住 `Shift` 临时绕过）、`Ctrl` 多选编组拖拽与单步撤销（Undo），并提供 `PrintWindow` 兼容捕获模式。
+- **多客户端停靠区自动网格平铺**：内置多显示器（含负坐标副屏）可视化画布编辑器与屏幕实景编辑框；当多个客户端拖入同一停靠区（Region）时，自动按目标宽高比计算无重叠网格平铺布局。
+- **无漂移窗口位置记忆**：统一屏幕坐标系记忆与还原各角色游戏窗口位置及最大化状态，杜绝多次切窗后游戏窗口逐次下移；支持一键最小化非活跃客户端并豁免优先客户端（Priority Clients）。
+
+### 3. 单文件内置 Robin 引擎 & 零注入 WASAPI 后台音量控制
+- **三级动态 DX11 限帧（可选）**：通过内嵌的纯 Rust `Eve-O-Preview.Robin.dll` 精准控制**前台活跃（Focused）**、**预切换预热（Predicted）**与**后台挂机（Background）**三档帧率，在轮换组即将切到下一账号前提前解除帧率限制。
+- **零异常原子跳板 Wwise 单音效静音（可选）**：采用 x64 序言指令边界解码 + 邻近跳板 + `AtomicU64` 原子跳转（零 `PAGE_GUARD` 页异常开销），精准屏蔽星门跃迁通道音（Jump Gate Tunnel）、星系横幅音（Location Banner）或任意自定义 Wwise Event ID，同时完整保留结构警报声。
+- **零注入 WASAPI 后台音量压制**：完全不注入游戏进程，直接通过 Windows Core Audio (`ISimpleAudioVolume`) 自动将非当前前台的 EVE 客户端静音（`0%`）或压低至指定百分比（`10% / 25% / 50% / 75%`），切回前台瞬间恢复，关闭开关或退出程序自动无损还原所有音频会话。
+- **智能 CPU 亲和性调度**：自动识别处理器拓扑，为前台、预切换与后台客户端分层分配 CPU 核心集合，并在退出时自动还原系统默认全核调度。
+
+### 4. 零 SQLite 实时战斗遥测 HUD（原生中英双语日志）
+- 原生支持**简体中文与英文** EVE 客户端 `Gamelogs` 与 `Local/本地` `Chatlogs`（涵盖伤害命中、远程护盾/装甲维修、过门/离站/频道星系切换与赏金结算）。
+- 在缩略图叠加层（离屏 `CompatibleDC` 双缓冲无闪烁绘制）实时显示**承伤 DPS、输出 DPS、遥修速率、当前所在星系与最新伤害事件行**，并在受击时触发**呼吸渐变（Fade）或高频交替闪烁（Blink）**警报（支持过滤仅玩家攻击）。
+
+### 5. 全新战术指挥 WebView2 界面与一键旧配置迁移
+- 内置 **简体中文 / English** 一键切换、**4 套视觉主题**（战术钢蓝 `Tactical` / 黑曜 OLED `Obsidian` / 极光星云 `Aurora` / 明晰昼间 `Light`）、`Ctrl+K` 全局命令面板与自定义右键菜单排序。
+- **一键导入原版配置**：自动解析并迁入原版 `EVE-O Preview` 目录下的 `Profiles\*\EVE-O Preview.json` 与全局设置（完整保留角色缩略图布局、客户端窗口坐标、轮换分组、快捷键与字体配色）。
+
+---
+
+## 性能与资源指标实测
+
+测试环境：Windows 11 x64（AMD Ryzen 7 9800X3D 16 线程 / RTX 5080 / 同时在线运行 **7 个 EVE Online 客户端**，含 `6× 2560×1440` + `1× 3840×2160`）：
+
+| 指标 | 传统框架方案 (`EVE-O Preview`) | **EVE-O Next (`v1.0.6` · Pure Rust)** |
+| --- | ---: | ---: |
+| 发布形态与总体积 | `35.54 MB`（主程序 + 外置 DLL） | **`1.44 MB`（纯单文件 EXE，缩小 ~25×）** |
+| `.NET` 运行时依赖 | 需安装 `.NET 10 Runtime` | **零 `.NET` 依赖（双击即用）** |
+| 伴生 DX11/Wwise 模块 | `2.70 MB`（.NET NativeAOT + GC） | **`287 KB`（零依赖纯 Rust 内嵌，零 GC）** |
+| 战斗日志磁盘数据库 | `380+ MB` `Combat.sqlite` + WAL | **`0 MB`（纯内存环形缓冲 + 常驻句柄）** |
+| 50,000 行中英战斗日志解析 | SQLite 查询与反序列化受限 | **`~82 ms`（`608,000+ 行/秒`）** |
+| 托盘空载私有内存 | `~110 – 180 MB`（UI 框架常驻） | **`~2.1 MB`** |
+| 7 开 EVE 实时预览后台内存 | `~140 – 220 MB` | **`~10.8 MB` 宿主 + `0 MB` WebView2** |
+
+---
+
+## 快速上手 (Quick Start)
+
+1. **下载单文件程序**：前往 [GitHub Releases](https://github.com/gcasdfghjkl/EVE-O-Next/releases) 下载最新的 `eve-o-next.exe`，放入任意独立便携目录（例如 `D:\Tools\EVE-O Next\`）。
+2. **设置游戏显示模式**：将所有 EVE Online 客户端显示模式设为 **固定窗口（Fixed Window）** 或 **窗口模式（Window Mode）**（Windows DWM 不支持独占全屏实时缩略图；如需开启 Robin 限帧，建议使用 **DirectX 11** 启动游戏）。
+3. **启动与打开主界面**：
+   - 先退出旧版 `EVE-O Preview.exe`（避免全局快捷键或命名管道冲突）。
+   - 双击运行 `eve-o-next.exe`。若开启了“启动最小化到托盘”，**单击或双击右下角系统托盘图标**（Windows 11 首次运行可能收在任务栏 `^` 隐藏图标托盘中，可直接拖出固定到任务栏）即可呼出设置界面；也可使用命令行 `eve-o-next.exe --no-tray-start` 强制首屏打开界面。
+4. **（可选）一键导入旧版配置**：在左侧 **「配置与外观」→「一键导入旧版 EVE-O Preview 配置」** 中填入原有 `EVE-O Preview` 目录路径，点击 **立即导入配置** 即可无缝接力原有布局与热键分组。
+
+---
+
+## 从源码构建 (Build from Source)
+
+环境要求：Windows 10/11 x64 + Rust 工具链（`stable-x86_64-pc-windows-gnu` 或 `msvc`，无需额外安装 CMake / LLVM / .NET SDK）。
+
+```powershell
+# 一键编译内置 Robin 伴生 DLL + 单文件主程序并运行全套单元测试与 --self-test 自检
+powershell -ExecutionPolicy Bypass -File .\build_release.ps1
+```
+
+也可以分步手动构建：
+
+```powershell
+# 1. 编译纯 Rust 伴生模块 (robin-rs)
+cd robin-rs
+cargo test
+cargo build --release
+Copy-Item target\release\eve_o_preview_robin.dll Eve-O-Preview.Robin.dll -Force
+
+# 2. 编译单文件主程序 (rust，编译期自动内嵌 Eve-O-Preview.Robin.dll 与 ui/index.html)
+cd ..\rust
+cargo test
+cargo build --release
+.\target\release\eve-o-next.exe --self-test
+```
+
+### 仓库结构
+
+```text
+EVE-O-Next/
+├── rust/                # 纯 Rust 原生主程序（Win32/DWM 缩略图、双缓冲 HUD、热键线程、WASAPI、内存日志引擎、COFF 图标嵌入）
+├── robin-rs/            # 零第三方依赖纯 Rust x64 伴生 DLL（DX11 Present/Present1 限帧 & Wwise 原子跳板静音）
+├── ui/index.html        # 单文件离线零外链 WebView2 战术指挥前端（中英双语、4 主题、8 大工作区）
+├── CONTRACT.md          # 前后端 JSON RPC、配置文件 Schema 与 Robin 命名管道二进制协议规范
+├── build_release.ps1    # 一键构建、测试与自检打包脚本
+└── LICENSE              # WTFPL 许可证
+```
+
+---
+
+## 项目来源与鸣谢 (Origin & Acknowledgments)
+
+**EVE-O Next** 的全部源码（`rust/`、`robin-rs/`、`ui/`）与图标资源均由 **`black meow cat`** 从零独立编写，**未复制原版项目的任何 C# / Avalonia 代码**；但本项目的功能设计理念、旧版 `.json` 配置文件兼容格式以及 `Robin` 进程间通信协议思路，深深植根并受益于新伊甸社区薪火相传的开源多开项目 **EVE-O Preview**。
+
+谨向原项目及历代开源贡献者致以诚挚谢意：
+
+- **[EveOPlus/eve-o-preview](https://github.com/EveOPlus/eve-o-preview)（现代功能演进分支）**：感谢维护者 **Aura Asuna** 在现代停靠区（Regions）、战斗日志增强（Combat Augments）以及 `Robin` DX11 限帧 / Wwise 选择性静音伴生设计上的出色探索与开源分享。
+- **[Phrynohyas/eve-o-preview](https://github.com/Phrynohyas/eve-o-preview)（经典社区维护分支）**：感谢 **Phrynohyas Tig-Rah** 多年来对 EVE-O Preview 的长期维护与版本迭代。
+- **EVE-O Preview 原始项目与早期先驱**：感谢原项目创始人 **StinkRay**（[原始 Bitbucket 仓库](https://bitbucket.org/ulph/eve-o-preview-git) · [EVE 官方论坛原帖](https://forums.eveonline.com/t/4202)），以及 **Makari Aeron**、**CCP FoxFour** 与所有为 EVE 多开体验贡献过智慧的开发者与飞行员们。
+
+---
+
+## 合规说明、免责声明与许可证 (EULA, Disclaimer & License)
+
+1. **EVE Online EULA 合规原则**：
+   - 本工具仅提供基于 Windows DWM 的实时窗口预览与**单客户端窗口焦点切换**，**绝不包含任何键盘/鼠标输入广播（Input Broadcasting）、多客户端同步操作、宏连发或自动化脚本功能**。
+   - 请始终在遵守 [EVE Online EULA](https://www.eveonline.com/legal/eula) 及服务器规则的前提下使用本工具。
+   - **可选注入提示**：基础缩略图预览、快捷键轮换、窗口位置记忆、零 SQLite 战斗日志 HUD 以及 **WASAPI 后台客户端静音/压低音量** 均为 **100% 外部零注入模式**；仅当你主动开启「DX11 Robin 帧率限制」或「Wwise 单音效静音」开关时，才会向游戏进程加载伴生模块。第三方工具存在客观环境风险，使用者需自行承担相关责任。
+2. **商标与非官方声明**：
+   - *EVE Online* 及相关名称、标志与世界观素材均为 **CCP hf.**（及相关权利方）的知识产权。**EVE-O Next** 是玩家独立开发的非官方开源工具，与 CCP hf. 没有任何隶属、合作或官方背书关系。
+3. **开源许可证**：
+   - Copyright © 2026 **`black meow cat`**.
+   - 本项目基于 **[WTFPL (Do What The Fuck You Want To Public License, Version 2)](./LICENSE)** 发布。
+
+---
+
+## English Summary
+
+**EVE-O Next (`v1.0.6`)** by **`black meow cat`** is a clean-room, **100% pure native Rust (`x86_64`)** single-file (`~1.44 MB`) multi-client preview manager and instant hotkey switcher for *EVE Online* on Windows 10/11:
+
+- **Zero `.NET` runtime, zero loose DLLs, zero SQLite disk bloat (`0 MB`), and zero idle WebView2 RAM** (`msedgewebview2.exe` processes completely terminate when closed to the system tray, leaving `~2 MB` idle / `~10.8 MB` with 7 live DWM thumbnails).
+- **Deterministic multi-monitor borderless-fullscreen hotkey cycling** with burst queue coalescing, `< 0.3 ms` synchronous active-border repainting, dedicated low-level keyboard/mouse hook thread, and full mouse middle/side button support.
+- **Built-in `287 KB` pure-Rust Robin companion module** (lazy on-demand extraction for 3-tier DX11 FPS limiting & zero-exception atomic trampoline Wwise selective audio muting) + **100% zero-injection WASAPI background client volume muting/attenuation**.
+- **Bilingual (`zh-CN` / `en`) Tactical WebView2 UI** with 4 themes, interactive multi-monitor Region docking & auto-grid tiling, `600k+ lines/s` in-memory CN/EN combat telemetry HUD, and **1-click legacy `EVE-O Preview` profile importer**.
+- **Credits**: Inspired by the classic open-source **EVE-O Preview** project — special thanks to **StinkRay**, **Phrynohyas Tig-Rah**, **Makari Aeron**, **CCP FoxFour**, and **Aura Asuna** ([EveOPlus/eve-o-preview](https://github.com/EveOPlus/eve-o-preview)). Licensed under **[WTFPL](./LICENSE)**.
+
+*Fly safe in New Eden. o7 — black meow cat*
