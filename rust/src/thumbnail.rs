@@ -1,3 +1,4 @@
+mod menu;
 mod text;
 
 use std::cell::RefCell;
@@ -27,10 +28,10 @@ use windows_sys::Win32::UI::Controls::WM_MOUSELEAVE;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
     GetClientRect, GetCursorPos, GetWindowLongW, GetWindowRect, LoadCursorW, PostMessageW,
-    RegisterClassExW, SetForegroundWindow, SetLayeredWindowAttributes, SetMenuInfo, SetWindowLongW,
+    RegisterClassExW, SetForegroundWindow, SetLayeredWindowAttributes, SetWindowLongW,
     SetWindowPos, ShowWindow, TrackPopupMenu, CS_HREDRAW, CS_VREDRAW, GWL_STYLE, HWND_NOTOPMOST,
-    HWND_TOPMOST, IDC_ARROW, IDC_SIZEALL, LWA_ALPHA, MENUINFO, MF_CHECKED, MF_POPUP,
-    MF_SEPARATOR, MF_STRING, MF_UNCHECKED, MIM_APPLYTOSUBMENUS, MIM_BACKGROUND, SWP_FRAMECHANGED,
+    HWND_TOPMOST, IDC_ARROW, IDC_SIZEALL, LWA_ALPHA, MF_CHECKED, MF_POPUP,
+    MF_SEPARATOR, MF_STRING, MF_UNCHECKED, SWP_FRAMECHANGED,
     SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE,
     SW_SHOWNOACTIVATE, TPM_LEFTALIGN, TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_APP, WM_CAPTURECHANGED,
     WM_ERASEBKGND, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_NULL, WM_PAINT, WM_RBUTTONDOWN,
@@ -1097,6 +1098,30 @@ mod mouse_tests {
 
     #[test]
     #[ignore = "shows a native popup briefly; run on an interactive Windows desktop"]
+    fn themed_submenu_preserves_checked_command() {
+        use windows_sys::Win32::UI::Input::KeyboardAndMouse::{VK_DOWN, VK_RIGHT, VK_RETURN};
+        unsafe extern "system" fn choose(hwnd: HWND, _: u32, id: usize, _: u32) {
+            KillTimer(hwnd, id);
+            let target = GetCapture();
+            if target == 0 || target == hwnd { return; }
+            for key in [VK_DOWN, VK_RIGHT, VK_DOWN, VK_DOWN, VK_RETURN] {
+                PostMessageW(target, WM_KEYDOWN, key as usize, 1);
+            }
+        }
+        unsafe extern "system" fn cancel(_: HWND, _: u32, _: usize, _: u32) { EndMenu(); }
+        let thumb = ThumbnailWindow::create(42, 0, -32000, -32000, 120, 80, false, false, 1.0, true).unwrap();
+        let hwnd = thumb.thumb_hwnd;
+        unsafe {
+            assert_ne!(SetTimer(hwnd, 1, 100, Some(choose)), 0);
+            assert_ne!(SetTimer(hwnd, 2, 1500, Some(cancel)), 0);
+            show_thumbnail_context_menu(hwnd, 0, 42, &["resizeMenu".into()], "zh-CN", "aurora", true, false, false);
+            KillTimer(hwnd, 2);
+            assert_eq!(next_action(), Some((WM_THUMB_CONTEXT_CMD, 42, CMD_TOGGLE_ASPECT as LPARAM)));
+        }
+    }
+
+    #[test]
+    #[ignore = "shows a native popup briefly; run on an interactive Windows desktop"]
     fn right_click_opens_native_menu_and_dispatches_command() {
         use windows_sys::Win32::UI::Input::KeyboardAndMouse::{VK_DOWN, VK_RETURN};
         unsafe extern "system" fn choose(hwnd: HWND, _: u32, id: usize, _: u32) {
@@ -1204,26 +1229,6 @@ unsafe fn show_thumbnail_context_menu(
         }
     }
 
-    let bg_col = match menu_theme {
-        "tactical" => rgb(16, 28, 46),
-        "aurora" => rgb(24, 20, 56),
-        "light" => rgb(241, 245, 249),
-        _ => rgb(12, 19, 23), // obsidian
-    };
-    let menu_brush = CreateSolidBrush(bg_col);
-    if menu_brush != 0 {
-        let mi = MENUINFO {
-            cbSize: std::mem::size_of::<MENUINFO>() as u32,
-            fMask: MIM_BACKGROUND | MIM_APPLYTOSUBMENUS,
-            dwStyle: 0,
-            cyMax: 0,
-            hbrBack: menu_brush,
-            dwContextHelpID: 0,
-            dwMenuData: 0,
-        };
-        let _ = SetMenuInfo(menu, &mi);
-    }
-
     let mut pt = POINT { x: 0, y: 0 };
     GetCursorPos(&mut pt);
 
@@ -1247,19 +1252,11 @@ unsafe fn show_thumbnail_context_menu(
         hinst,
         ptr::null(),
     );
-    if menu_owner != 0 && menu_theme != "light" {
-        crate::win32_util::enable_dark_titlebar(menu_owner);
-    }
+    let style = menu::PopupStyle::attach(menu_owner, menu, menu_theme, en);
     let effective_owner = if menu_owner != 0 { menu_owner } else { owner };
-    SetWindowPos(
-        effective_owner,
-        HWND_TOPMOST,
-        pt.x,
-        pt.y,
-        0,
-        0,
-        SWP_NOSIZE | SWP_SHOWWINDOW,
-    );
+    if menu_owner != 0 {
+        SetWindowPos(menu_owner, HWND_TOPMOST, pt.x, pt.y, 0, 0, SWP_NOSIZE | SWP_SHOWWINDOW);
+    }
     SetForegroundWindow(effective_owner);
     let cmd = TrackPopupMenu(
         menu,
@@ -1272,9 +1269,7 @@ unsafe fn show_thumbnail_context_menu(
     );
     PostMessageW(effective_owner, WM_NULL, 0, 0);
     DestroyMenu(menu);
-    if menu_brush != 0 {
-        DeleteObject(menu_brush);
-    }
+    drop(style);
     if menu_owner != 0 {
         DestroyWindow(menu_owner);
     }
