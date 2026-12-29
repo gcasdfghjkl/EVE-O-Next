@@ -10,11 +10,18 @@ use crate::config::CombatConfig;
 
 const MAX_EVENTS_PER_CHAR: usize = 500;
 const MAX_GLOBAL_EVENTS: usize = 200;
+const TAIL_CHUNK_BYTES: u64 = 256 * 1024;
+
+// Fixed-width EVE UTC timestamps sort chronologically, including across midnight.
+// At the same second a Local channel confirmation wins over a jump notification.
+type SystemOrder = ([u8; 19], bool);
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CombatEventDto {
     pub time: String,
+    #[serde(skip)]
+    system_order: Option<SystemOrder>,
     pub character: String,
     pub direction: String, // "in" | "out"
     pub kind: String,      // "damage" | "repair" | "system" | "bounty" | "mining" | "ewar"
@@ -76,6 +83,7 @@ pub struct CharacterCombatSummary {
 
 struct CharacterBucket {
     solar_system: String,
+    system_order: Option<SystemOrder>,
     events: VecDeque<TimedEvent>,
     last_incoming_hit: Option<Instant>,
     last_damage_note: Option<(Instant, String)>,
@@ -85,10 +93,23 @@ impl Default for CharacterBucket {
     fn default() -> Self {
         Self {
             solar_system: String::new(),
+            system_order: None,
             events: VecDeque::with_capacity(64),
             last_incoming_hit: None,
             last_damage_note: None,
         }
+    }
+}
+
+impl CharacterBucket {
+    fn observe_system(&mut self, event: &CombatEventDto, dirty: &mut bool) -> bool {
+        if event.counterparty.is_empty() || event.system_order < self.system_order {
+            return false;
+        }
+        *dirty |= self.solar_system != event.counterparty || self.system_order.is_some() != event.system_order.is_some();
+        self.solar_system.clone_from(&event.counterparty);
+        self.system_order = event.system_order;
+        true
     }
 }
 
@@ -103,6 +124,8 @@ struct TailedFile {
 
 /// Zero-SQLite, pure in-memory EVE combat & chat log tailer + parser + simulator.
 pub struct CombatEngine {
+    log_root: PathBuf,
+    locations_dirty: bool,
     buckets: HashMap<String, CharacterBucket>,
     global_events: VecDeque<CombatEventDto>,
     gamelog_tails: HashMap<PathBuf, TailedFile>,
@@ -117,6 +140,8 @@ impl CombatEngine {
     pub fn new() -> Self {
         let past = Instant::now() - Duration::from_secs(30);
         Self {
+            log_root: PathBuf::new(),
+            locations_dirty: false,
             buckets: HashMap::new(),
             global_events: VecDeque::with_capacity(MAX_GLOBAL_EVENTS),
             gamelog_tails: HashMap::new(),
@@ -129,8 +154,12 @@ impl CombatEngine {
     }
 
     pub fn reset(&mut self) {
+        self.locations_dirty |= self.buckets.values().any(|b| !b.solar_system.is_empty());
         self.buckets.clear();
         self.global_events.clear();
+        self.gamelog_tails.clear();
+        self.chatlog_tails.clear();
+        self.last_dir_scan = Instant::now() - Duration::from_secs(30);
     }
 
     pub fn recent_events(&self) -> Vec<CombatEventDto> {
@@ -139,11 +168,25 @@ impl CombatEngine {
 
     /// Poll open active log handles every 500ms (<0.05ms via `GetFileInformationByHandle`),
     /// while scanning directories for newly created log files only once every 4 seconds.
-    pub fn tick(&mut self, cfg: &CombatConfig, active_characters: &[String]) {
+    /// Returns true when the client list needs a location refresh.
+    pub fn tick(&mut self, cfg: &CombatConfig, active_characters: &[String]) -> bool {
         if !cfg.enabled && !cfg.simulating {
-            return;
+            return std::mem::take(&mut self.locations_dirty);
         }
         let now = Instant::now();
+
+        if cfg.enabled {
+            let root = if cfg.directory.trim().is_empty() {
+                cfg.detected_directory.trim()
+            } else {
+                cfg.directory.trim()
+            };
+            if self.log_root != Path::new(root) {
+                self.reset();
+                self.log_root = root.into();
+                self.last_tail_poll = now - Duration::from_millis(500);
+            }
+        }
 
         if cfg.simulating && now.duration_since(self.last_sim_tick) >= Duration::from_millis(650) {
             self.last_sim_tick = now;
@@ -152,22 +195,17 @@ impl CombatEngine {
 
         if cfg.enabled && now.duration_since(self.last_tail_poll) >= Duration::from_millis(500) {
             self.last_tail_poll = now;
-            let root = if !cfg.directory.trim().is_empty() {
-                PathBuf::from(cfg.directory.trim())
-            } else {
-                PathBuf::from(cfg.detected_directory.trim())
-            };
+            let root = self.log_root.clone();
             if root.is_dir() {
-                let rescan_dirs = now.duration_since(self.last_dir_scan) >= Duration::from_secs(4)
-                    || (self.gamelog_tails.is_empty() && self.chatlog_tails.is_empty());
-                if rescan_dirs {
+                if now.duration_since(self.last_dir_scan) >= Duration::from_secs(4) {
                     self.last_dir_scan = now;
-                    self.discover_directory(&root, cfg);
+                    self.discover_directory(&root);
                 }
                 self.poll_open_tails(false, cfg);
                 self.poll_open_tails(true, cfg);
             }
         }
+        std::mem::take(&mut self.locations_dirty)
     }
 
     /// Compute rolling window DPS, repair/s, solar system, and flash intensity for a character.
@@ -244,7 +282,11 @@ impl CombatEngine {
             .unwrap_or_default();
 
         CharacterCombatSummary {
-            solar_system: bucket.solar_system.clone(),
+            solar_system: if cfg.simulating || bucket.system_order.is_some() {
+                bucket.solar_system.clone()
+            } else {
+                String::new()
+            },
             incoming_dps: ((in_dmg / win_secs) * 10.0).round() / 10.0,
             outgoing_dps: ((out_dmg / win_secs) * 10.0).round() / 10.0,
             incoming_rep: ((in_rep / win_secs) * 10.0).round() / 10.0,
@@ -272,8 +314,8 @@ impl CombatEngine {
         let now = Instant::now();
 
         let bucket = self.buckets.entry(ev.character.clone()).or_default();
-        if kind == EventKind::System && !ev.counterparty.is_empty() {
-            bucket.solar_system = ev.counterparty.clone();
+        if kind == EventKind::System && !bucket.observe_system(&ev, &mut self.locations_dirty) {
+            return;
         }
         if kind == EventKind::Damage && ev.amount > 0.0 {
             if direction_in && (!cfg.flash_player_only || is_player) {
@@ -308,18 +350,24 @@ impl CombatEngine {
         self.global_events.push_back(ev);
     }
 
-    fn discover_directory(&mut self, root: &Path, cfg: &CombatConfig) {
+    fn discover_directory(&mut self, root: &Path) {
+        // The override may point directly at one of the two log directories.
+        if let Some(folder) = root.file_name().and_then(|s| s.to_str()) {
+            if folder.eq_ignore_ascii_case("Gamelogs") || folder.eq_ignore_ascii_case("Chatlogs") {
+                return self.discover_folder(root, folder.eq_ignore_ascii_case("Chatlogs"));
+            }
+        }
         let gamelogs = root.join("Gamelogs");
         if gamelogs.is_dir() {
-            self.discover_folder(&gamelogs, false, cfg);
+            self.discover_folder(&gamelogs, false);
         }
         let chatlogs = root.join("Chatlogs");
         if chatlogs.is_dir() {
-            self.discover_folder(&chatlogs, true, cfg);
+            self.discover_folder(&chatlogs, true);
         }
     }
 
-    fn discover_folder(&mut self, dir: &Path, is_chatlog: bool, _cfg: &CombatConfig) {
+    fn discover_folder(&mut self, dir: &Path, is_chatlog: bool) {
         let Ok(rd) = std::fs::read_dir(dir) else { return };
         let now_sys = std::time::SystemTime::now();
         let fresh_cutoff = Duration::from_secs(36 * 3600);
@@ -328,10 +376,7 @@ impl CombatEngine {
         } else {
             &mut self.gamelog_tails
         };
-        let need_fallback = map.is_empty();
-
         let mut fresh: Vec<(std::time::SystemTime, std::fs::DirEntry)> = Vec::with_capacity(32);
-        let mut fallback: Vec<(std::time::SystemTime, std::fs::DirEntry)> = Vec::new();
 
         for entry in rd.flatten() {
             let os_name = entry.file_name();
@@ -350,19 +395,17 @@ impl CombatEngine {
                         .unwrap_or(true);
                     if is_fresh {
                         fresh.push((mtime, entry));
-                    } else if need_fallback {
-                        fallback.push((mtime, entry));
                     }
                 }
             }
         }
 
-        let mut candidates = if !fresh.is_empty() { fresh } else { fallback };
-        candidates.sort_by(|a, b| b.0.cmp(&a.0));
-        candidates.truncate(16);
+        // Do not seed from arbitrarily old sessions if logging is disabled.
+        const MAX_TAILS: usize = 64;
+        fresh.sort_by(|a, b| b.0.cmp(&a.0));
+        fresh.truncate(MAX_TAILS);
 
-        let mut seeded_systems: Vec<(String, String)> = Vec::new();
-        for (mtime, entry) in candidates {
+        for (mtime, entry) in fresh {
             let path = entry.path();
             if let Some(existing) = map.get_mut(&path) {
                 existing.last_seen_mtime = mtime;
@@ -370,17 +413,24 @@ impl CombatEngine {
             }
             let Ok(mut file) = File::open(&path) else { continue };
             let file_len = file.metadata().map(|m| m.len()).unwrap_or(0);
-            if let Some((character, is_utf16le, start_offset)) = inspect_log_header(&mut file, &path, file_len) {
+            if let Some((character, is_utf16le, start_offset)) = inspect_log_header(&mut file, file_len) {
                 let mut offset = start_offset;
+                let mut partial_line = String::new();
                 if file_len > start_offset {
                     if let Ok((chunk, consumed)) = read_tail_chunk(&mut file, start_offset, file_len, is_utf16le) {
                         offset = start_offset + consumed as u64;
-                        for line in chunk.lines() {
-                            if let Some((ev, _)) = parse_eve_log_line(line, &character) {
-                                if ev.kind == "system" && !ev.counterparty.is_empty() {
-                                    seeded_systems.push((ev.character, ev.counterparty));
-                                }
-                            }
+                        let (complete, pending) = chunk.rsplit_once('\n').unwrap_or(("", &chunk));
+                        partial_line.push_str(pending);
+                        // Seed location only; historical damage must not trigger a fresh alarm.
+                        let latest = complete.lines()
+                            .filter(|s| s.contains("Channel") || s.contains("频道") || s.contains("Jumping")
+                                || s.contains("Undocking") || s.contains('跳') || s.contains("离站"))
+                            .filter_map(|line| parse_eve_log_line(line, &character).map(|p| p.0))
+                            .filter(|ev| ev.kind == "system")
+                            .max_by_key(|ev| ev.system_order);
+                        if let Some(ev) = latest {
+                            self.buckets.entry(character.clone()).or_default()
+                                .observe_system(&ev, &mut self.locations_dirty);
                         }
                     }
                 }
@@ -391,25 +441,20 @@ impl CombatEngine {
                         offset,
                         character,
                         is_utf16le,
-                        partial_line: String::new(),
+                        partial_line,
                         last_seen_mtime: mtime,
                     },
                 );
             }
         }
 
-        if map.len() > 20 {
+        if map.len() > MAX_TAILS {
             let mut keys_by_age: Vec<(std::time::SystemTime, PathBuf)> =
                 map.iter().map(|(k, v)| (v.last_seen_mtime, k.clone())).collect();
             keys_by_age.sort_by(|a, b| b.0.cmp(&a.0));
-            for (_, stale_key) in keys_by_age.into_iter().skip(16) {
+            for (_, stale_key) in keys_by_age.into_iter().skip(MAX_TAILS) {
                 map.remove(&stale_key);
             }
-        }
-
-        for (ch, sys) in seeded_systems {
-            let bucket = self.buckets.entry(ch).or_default();
-            bucket.solar_system = sys;
         }
     }
 
@@ -425,7 +470,10 @@ impl CombatEngine {
                 let Ok(meta) = tail.file.metadata() else { continue };
                 let file_len = meta.len();
                 if file_len < tail.offset {
-                    tail.offset = 0;
+                    let Some((character, utf16, offset)) = inspect_log_header(&mut tail.file, file_len) else { continue };
+                    tail.character = character;
+                    tail.is_utf16le = utf16;
+                    tail.offset = offset;
                     tail.partial_line.clear();
                 }
                 if file_len <= tail.offset {
@@ -446,7 +494,9 @@ impl CombatEngine {
                         let line = tail.partial_line[..nl].trim_end_matches('\r').to_string();
                         tail.partial_line.drain(..=nl);
                         if let Some((ev, is_player)) = parse_eve_log_line(&line, &tail.character) {
-                            parsed_events.push((ev, is_player));
+                            if !is_chatlog || ev.kind == "system" {
+                                parsed_events.push((ev, is_player));
+                            }
                         }
                     }
                 }
@@ -481,13 +531,15 @@ impl CombatEngine {
         ];
 
         let line = &lines[(self.sim_seq as usize) % lines.len()];
-        if let Some((ev, is_player)) = parse_eve_log_line(line, &char_name) {
+        if let Some((mut ev, is_player)) = parse_eve_log_line(line, &char_name) {
+            // Simulated Local is lower priority than every real observation.
+            ev.system_order = None;
             self.record_event(ev, is_player, cfg);
         }
     }
 }
 
-fn inspect_log_header(f: &mut File, path: &Path, file_len: u64) -> Option<(String, bool, u64)> {
+fn inspect_log_header(f: &mut File, file_len: u64) -> Option<(String, bool, u64)> {
     f.seek(SeekFrom::Start(0)).ok()?;
     let read_len = file_len.min(2048) as usize;
     let mut buf = vec![0u8; read_len];
@@ -501,28 +553,19 @@ fn inspect_log_header(f: &mut File, path: &Path, file_len: u64) -> Option<(Strin
         String::from_utf8_lossy(&buf).into_owned()
     };
 
-    let mut listener = String::new();
-    for line in header_text.lines().take(20) {
-        let trimmed = line.trim();
-        if let Some(rest) = trimmed
-            .strip_prefix("Listener:")
-            .or_else(|| trimmed.strip_prefix("收听者:"))
-            .or_else(|| trimmed.strip_prefix("收听者："))
-        {
-            listener = rest.trim().to_string();
-            break;
+    // A newly created log may not have its listener yet. Retry on the next scan
+    // rather than permanently assigning the filename (or a partial name).
+    let listener = header_text.split_inclusive('\n').take(20).find_map(|line| {
+        let (key, value) = line.strip_suffix('\n')?.split_once([':', '：'])?;
+        let value = value.trim_matches(log_space);
+        match key.trim_matches(log_space) {
+            "Listener" | "收听者" | "侦听者" if !value.is_empty() => Some(value.to_string()),
+            _ => None,
         }
-    }
-    if listener.is_empty() {
-        listener = path
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or("Unknown")
-            .to_string();
-    }
+    })?;
 
-    // Start tailing from last 16KB so recent solar system / DPS shows up without loading huge logs
-    let mut start_offset = file_len.saturating_sub(16 * 1024);
+    // A busy Local can easily push the last channel notice past 16 KiB.
+    let mut start_offset = file_len.saturating_sub(TAIL_CHUNK_BYTES);
     if is_utf16le && start_offset < 2 {
         start_offset = 2;
     }
@@ -534,7 +577,7 @@ fn inspect_log_header(f: &mut File, path: &Path, file_len: u64) -> Option<(Strin
 
 fn read_tail_chunk(f: &mut File, offset: u64, end: u64, is_utf16le: bool) -> std::io::Result<(String, usize)> {
     f.seek(SeekFrom::Start(offset))?;
-    let mut to_read = (end - offset).min(256 * 1024) as usize;
+    let mut to_read = (end - offset).min(TAIL_CHUNK_BYTES) as usize;
     if is_utf16le {
         to_read &= !1;
     }
@@ -545,6 +588,13 @@ fn read_tail_chunk(f: &mut File, offset: u64, end: u64, is_utf16le: bool) -> std
     let mut n = f.read(&mut buf)?;
     if is_utf16le {
         n &= !1;
+        if n >= 2 && (0xd800..=0xdbff).contains(&u16::from_le_bytes([buf[n - 2], buf[n - 1]])) {
+            n -= 2;
+        }
+    } else if let Err(err) = std::str::from_utf8(&buf[..n]) {
+        if err.error_len().is_none() {
+            n = err.valid_up_to(); // leave a split UTF-8 code point for the next poll
+        }
     }
     buf.truncate(n);
     let text = if is_utf16le {
@@ -572,7 +622,7 @@ pub fn strip_eve_tags(input: &str) -> String {
     for ch in input.chars() {
         match ch {
             '<' => in_tag = true,
-            '>' => in_tag = false,
+            '>' if in_tag => in_tag = false,
             _ if !in_tag => out.push(ch),
             _ => {}
         }
@@ -656,7 +706,7 @@ pub fn classify_damage_type(weapon: &str, text: &str) -> &'static str {
 /// High-speed bilingual (English + Simplified Chinese) EVE log line parser.
 /// Returns `Some((CombatEventDto, is_player_counterparty))`.
 pub fn parse_eve_log_line(raw_line: &str, character: &str) -> Option<(CombatEventDto, bool)> {
-    let line = raw_line.trim();
+    let line = raw_line.trim_matches(log_space);
     if line.len() < 24 || !line.starts_with('[') {
         return None;
     }
@@ -665,7 +715,7 @@ pub fn parse_eve_log_line(raw_line: &str, character: &str) -> Option<(CombatEven
     // Timestamp is usually "2026.12.29 06:12:04" -> extract "06:12:04"
     let time = ts_part.split_whitespace().last().unwrap_or(ts_part).to_string();
 
-    let after_ts = line[close_bracket + 1..].trim();
+    let after_ts = line[close_bracket + 1..].trim_matches(log_space);
 
     // Extract optional category "(combat)", "(bounty)", "(mining)", "(none)"
     let (category, body_raw) = if after_ts.starts_with('(') {
@@ -679,15 +729,22 @@ pub fn parse_eve_log_line(raw_line: &str, character: &str) -> Option<(CombatEven
     };
 
     let clean = strip_eve_tags(body_raw);
-    let clean_trim = clean.trim();
+    let clean_trim = clean.trim_matches(log_space);
     if clean_trim.is_empty() {
         return None;
     }
 
     // 1. Solar System changes (Chatlogs Local/本地 & Gamelogs jump/undock)
-    if let Some(sys) = parse_solar_system(clean_trim) {
+    if let Some((sys, local)) = parse_solar_system(clean_trim) {
+        let stamp: [u8; 19] = ts_part.as_bytes().try_into().ok()?;
+        if !stamp.iter().enumerate().all(|(i, &b)| match i {
+            4 | 7 => b == b'.', 10 => b == b' ', 13 | 16 => b == b':', _ => b.is_ascii_digit(),
+        }) {
+            return None;
+        }
         return Some((
             CombatEventDto {
+                system_order: Some((stamp, local)),
                 time,
                 character: character.to_string(),
                 direction: "in".into(),
@@ -711,6 +768,7 @@ pub fn parse_eve_log_line(raw_line: &str, character: &str) -> Option<(CombatEven
         if amt > 0.0 {
             return Some((
                 CombatEventDto {
+                    system_order: None,
                     time,
                     character: character.to_string(),
                     direction: "in".into(),
@@ -734,6 +792,7 @@ pub fn parse_eve_log_line(raw_line: &str, character: &str) -> Option<(CombatEven
         let amt = extract_first_number(clean_trim).unwrap_or(0.0);
         return Some((
             CombatEventDto {
+                system_order: None,
                 time,
                 character: character.to_string(),
                 direction: "out".into(),
@@ -752,6 +811,7 @@ pub fn parse_eve_log_line(raw_line: &str, character: &str) -> Option<(CombatEven
     if let Some((dir, amount, counterparty, module)) = parse_repair_line(clean_trim) {
         return Some((
             CombatEventDto {
+                system_order: None,
                 time,
                 character: character.to_string(),
                 direction: dir.into(),
@@ -775,6 +835,7 @@ pub fn parse_eve_log_line(raw_line: &str, character: &str) -> Option<(CombatEven
         };
         return Some((
             CombatEventDto {
+                system_order: None,
                 time,
                 character: character.to_string(),
                 direction: dir.into(),
@@ -796,6 +857,7 @@ pub fn parse_eve_log_line(raw_line: &str, character: &str) -> Option<(CombatEven
             let dmg_type = classify_damage_type(&weapon, clean_trim);
             return Some((
                 CombatEventDto {
+                    system_order: None,
                     time,
                     character: character.to_string(),
                     direction: dir.into(),
@@ -814,85 +876,48 @@ pub fn parse_eve_log_line(raw_line: &str, character: &str) -> Option<(CombatEven
     None
 }
 
-fn parse_solar_system(clean: &str) -> Option<String> {
-    // English Chatlog: "Channel changed to Local : Jita"
-    if let Some(idx) = clean.find("Channel changed to Local :") {
-        let sys = clean[idx + "Channel changed to Local :".len()..]
-            .trim()
-            .trim_end_matches('*')
-            .trim();
-        if !sys.is_empty() {
-            return Some(sys.to_string());
+fn log_space(c: char) -> bool {
+    c.is_whitespace() || matches!(c, '\u{feff}' | '\u{200b}' | '\u{200e}' | '\u{200f}')
+}
+
+fn parse_solar_system(clean: &str) -> Option<(String, bool)> {
+    // A pilot quoting a system notice in Local must never move another client.
+    let body = if let Some((sender, message)) = clean.split_once('>') {
+        match sender.trim_matches(log_space) {
+            "EVE System" | "EVE系统" | "EVE 系统" => message.trim_start_matches(log_space),
+            _ => return None,
         }
-    }
-    // Chinese Chatlog: "频道更换为本地：吉他" / "频道更换为本地 : 吉他" / "频道更换为 本地 : 吉他"
-    for pat in [
-        "频道更换为本地：",
-        "频道更换为本地:",
-        "频道更换为本地 :",
-        "频道更换为 本地 :",
-        "频道更换为 本地：",
-        "频道已更改为本地：",
-        "频道已更改为本地:",
-        "频道已更改为 本地 :",
-        "频道已更改为 本地：",
-    ] {
-        if let Some(idx) = clean.find(pat) {
-            let sys = clean[idx + pat.len()..].trim().trim_end_matches('*').trim();
-            if !sys.is_empty() {
-                return Some(sys.to_string());
-            }
+    } else {
+        clean
+    };
+    let (destination, local) = if body.starts_with("Channel") || body.starts_with("频道") {
+        let (notice, destination) = body.split_once([':', '：'])?;
+        let notice: String = notice.chars().filter(|&c| !log_space(c)).collect();
+        match notice.as_str() {
+            "ChannelchangedtoLocal" | "频道更换为本地" | "频道已更改为本地" | "频道已切换至本地"
+                | "频道已变更为本地" | "频道已切换为本地" => (destination, true),
+            _ => return None,
         }
+    } else if let Some(rest) = body.strip_prefix("Jumping from ").or_else(|| body.strip_prefix("Undocking from ")) {
+        (rest.rsplit_once(" to ")?.1, false)
+    } else {
+        // Warp (跃迁) is travel within a solar system, not a gate jump.
+        let message = body.strip_prefix("正在").unwrap_or(body).trim_start();
+        let destination = if let Some(rest) = message.strip_prefix('从') {
+            ["离站进入", "跳到", "跳跃至", "跳跃到"].iter().find_map(|pat| rest.rsplit_once(pat).map(|(_, d)| d))?
+        } else {
+            message.strip_prefix("星门跳跃至").or_else(|| message.strip_prefix("跳跃至"))?
+        };
+        (destination, false)
+    };
+    let name = destination.trim_matches(log_space)
+        .trim_end_matches(|c| log_space(c) || matches!(c, '*' | '.' | '。'));
+    let name = name.strip_suffix(" solar system").or_else(|| name.strip_suffix("恒星系"))
+        .unwrap_or(name).trim_end_matches(|c| log_space(c) || c == '*');
+    if name.is_empty() || name.len() > 64 || name.contains([':', '：', '>', '\n']) {
+        return None;
     }
-    // English Gamelog: "Undocking from <station> to <system> solar system."
-    if let Some(idx) = clean.find("Undocking from ") {
-        let rest = &clean[idx + "Undocking from ".len()..];
-        if let Some(to_idx) = rest.find(" to ") {
-            let after_to = &rest[to_idx + 4..];
-            let sys = after_to
-                .strip_suffix(" solar system.")
-                .or_else(|| after_to.strip_suffix(" solar system"))
-                .unwrap_or(after_to)
-                .trim();
-            if !sys.is_empty() {
-                return Some(sys.to_string());
-            }
-        }
-    }
-    // English Gamelog: "Jumping from Jita to Perimeter"
-    if let Some(idx) = clean.find("Jumping from ") {
-        let rest = &clean[idx + "Jumping from ".len()..];
-        if let Some(to_idx) = rest.find(" to ") {
-            let sys = rest[to_idx + 4..].trim().trim_end_matches('.');
-            if !sys.is_empty() {
-                return Some(sys.to_string());
-            }
-        }
-    }
-    // Chinese Gamelog: "正在从 <station> 离站进入 <system> 恒星系。"
-    if let Some(idx) = clean.find("离站进入") {
-        let rest = clean[idx + "离站进入".len()..].trim();
-        let sys = rest
-            .split("恒星系")
-            .next()
-            .unwrap_or(rest)
-            .trim()
-            .trim_end_matches('。')
-            .trim();
-        if !sys.is_empty() && sys.len() <= 64 {
-            return Some(sys.to_string());
-        }
-    }
-    // Chinese Gamelog: "从<gate>跳到<system>" / "跃迁至 <system>" / "跳跃至 <system>"
-    for pat in ["跳到", "跃迁至 ", "跳跃至 ", "星门跳跃至 "] {
-        if let Some(idx) = clean.find(pat) {
-            let sys = clean[idx + pat.len()..].trim().trim_end_matches('。').trim();
-            if !sys.is_empty() && sys.len() <= 64 {
-                return Some(sys.to_string());
-            }
-        }
-    }
-    None
+    Some((name.to_string(), local))
 }
 
 fn parse_repair_line(clean: &str) -> Option<(&'static str, f64, String, String)> {
@@ -1008,4 +1033,102 @@ fn extract_first_number(s: &str) -> Option<f64> {
         return None;
     }
     extract_leading_number(&s[i..])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs::{self, OpenOptions};
+    use std::io::Write;
+
+    #[test]
+    fn accepts_local_notices_and_gate_travel_but_not_player_chat_or_warp() {
+        for (body, expected) in [
+            ("\u{200e}EVE System > Channel changed to Local : <b>New Caldari</b>*", "New Caldari"),
+            ("EVE 系统 > 频道已更改为 本地 ： 吉他*", "吉他"),
+            ("(None) Jumping from Jita to 1DQ1-A.", "1DQ1-A"),
+            ("(notify) Undocking from Jita IV to Jita solar system.", "Jita"),
+            ("(None) 正在从 吉他 IV 离站进入 吉他* 恒星系。", "吉他"),
+            ("(None) 正在从吉他跳跃至佩里米特。", "佩里米特"),
+        ] {
+            let line = format!("\u{feff}[ 2026.12.30 00:01:00 ] {body}");
+            let (ev, _) = parse_eve_log_line(&line, "A").unwrap();
+            assert_eq!(ev.counterparty, expected);
+            assert_eq!(ev.time, "00:01:00");
+            assert!(serde_json::to_value(ev).unwrap().get("systemOrder").is_none());
+        }
+        for body in [
+            "Pilot B > EVE System > Channel changed to Local : Jita",
+            "路人 > 频道更换为本地：吉他", "Pilot B > Jumping from Jita to Amarr",
+            "(notify) 正在跃迁至 吉他 IV - 卫星 4", "(notify) Warp to Jita",
+            "EVE System > Channel changed to Fleet : Alpha", "EVE系统 > 频道更换为本地：*",
+        ] {
+            let line = format!("[ 2026.12.30 00:02:00 ] {body}");
+            assert!(parse_eve_log_line(&line, "A").is_none(), "{body}");
+        }
+    }
+
+    #[test]
+    fn location_uses_event_time_not_file_order_and_never_simulated_time() {
+        let mut engine = CombatEngine::new();
+        let mut cfg = CombatConfig { simulating: true, ..Default::default() };
+        for line in [
+            "[ 2026.12.30 00:00:01 ] EVE System > Channel changed to Local : Amarr",
+            "[ 2026.12.29 23:59:59 ] EVE System > Channel changed to Local : Jita",
+            "[ 2026.12.30 00:00:01 ] (None) Jumping from Jita to Perimeter",
+        ] {
+            engine.record_event(parse_eve_log_line(line, "A").unwrap().0, false, &cfg);
+        }
+        engine.sim_seq = 4;
+        engine.generate_simulated_event(&["A".into()], &cfg);
+        engine.sim_seq = 4;
+        engine.generate_simulated_event(&["B".into()], &cfg);
+        assert_eq!(engine.summary_for("A", &cfg).solar_system, "Amarr");
+        assert_eq!(engine.summary_for("B", &cfg).solar_system, "Jita");
+        cfg.simulating = false;
+        assert_eq!(engine.summary_for("B", &cfg).solar_system, "");
+    }
+
+    #[test]
+    fn seed_and_follow_two_pilots_across_logs_and_split_writes() {
+        let root = std::env::temp_dir().join(format!("eveo-location-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        let mut cfg = CombatConfig { directory: root.to_string_lossy().into_owned(), ..Default::default() };
+        let game = root.join("Gamelogs");
+        let chat = root.join("Chatlogs");
+        fs::create_dir(&game).unwrap();
+        fs::create_dir(&chat).unwrap();
+        fs::write(game.join("a.txt"), concat!(
+            "Listener: A\r\n",
+            "[ 2026.12.30 00:00:00 ] (None) Jumping from Jita to Perimeter\r\n",
+            "[ 2026.12.29 23:59:58 ] (None) Jumping from Amarr to Jita\r\n",
+        )).unwrap();
+        let local = chat.join("Local_a.txt");
+        let mut data = "\u{feff}Listener : A\n[ 2026.12.29 23:59:59 ] EVE System > Channel changed to Local : Jita\n[ 2026.12.30 00:00:02 ] EVE系统 > 频道更换为本地：".as_bytes().to_vec();
+        data.push("吉".as_bytes()[0]);
+        fs::write(&local, data).unwrap();
+        let other = "\u{feff}收听者：B\n[ 2026.12.30 00:00:00 ] EVE系统 > 频道更换为本地：艾玛*\r\n".to_string() + &"filler\n".repeat(2000);
+        fs::write(chat.join("本地_b.txt"), other.encode_utf16().flat_map(u16::to_le_bytes).collect::<Vec<_>>()).unwrap();
+        let mut engine = CombatEngine::new();
+        assert!(engine.tick(&cfg, &[]));
+        assert_eq!(engine.summary_for("A", &cfg).solar_system, "Perimeter");
+        assert_eq!(engine.summary_for("B", &cfg).solar_system, "艾玛");
+        assert!(engine.recent_events().is_empty());
+        assert!(!engine.tick(&cfg, &[]));
+        OpenOptions::new().append(true).open(&local).unwrap().write_all(&"吉他*\r\n".as_bytes()[1..]).unwrap();
+        engine.last_tail_poll -= Duration::from_secs(1);
+        assert!(engine.tick(&cfg, &[]));
+        assert_eq!(engine.summary_for("A", &cfg).solar_system, "吉他");
+        assert_eq!(engine.summary_for("B", &cfg).solar_system, "艾玛");
+        cfg.directory = root.join("empty").to_string_lossy().into_owned();
+        assert!(engine.tick(&cfg, &[]));
+        assert_eq!(engine.summary_for("A", &cfg).solar_system, "");
+        assert!(engine.chatlog_tails.is_empty());
+        cfg.directory = chat.to_string_lossy().into_owned();
+        assert!(engine.tick(&cfg, &[]));
+        assert_eq!(engine.summary_for("A", &cfg).solar_system, "吉他");
+        assert_eq!(engine.summary_for("B", &cfg).solar_system, "艾玛");
+        drop(engine);
+        fs::remove_dir_all(root).unwrap();
+    }
 }

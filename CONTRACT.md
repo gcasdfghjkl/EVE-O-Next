@@ -1,7 +1,7 @@
 # EVE-O Next — Architecture & IPC Contract
 
 - **Author**: `black meow cat`
-- **Version**: `1.0.6`
+- **Version**: `1.0.7`
 - **License**: `WTFPL`
 
 This contract defines the JSON RPC bridge, configuration schema, and companion NamedPipe protocol shared across:
@@ -23,7 +23,7 @@ This contract defines the JSON RPC bridge, configuration schema, and companion N
 {
   "runtime": {
     "engine": "rust",
-    "version": "1.0.6",
+    "version": "1.0.7",
     "pid": 12345,
     "workingSetMb": 18.4,
     "robinDllPresent": true,
@@ -61,7 +61,10 @@ This contract defines the JSON RPC bridge, configuration schema, and companion N
       "repairColor": "#63B3FF",
       "systemColor": "#C084FC",
       "overlayPosition": "bottom-left",
+      "systemPosition": "",
+      "fontName": "Segoe UI",
       "fontSize": 13,
+      "outlineWidth": 1,
       "simulating": false
     }
   },
@@ -95,12 +98,12 @@ This contract defines the JSON RPC bridge, configuration schema, and companion N
     "highlightActive": true,
     "highlightColor": "#38BDF8",
     "highlightThickness": 3,
-    "titleFontName": "Microsoft YaHei UI",
+    "titleFontName": "Segoe UI",
     "titleFontSize": 13,
     "titleBold": true,
     "titleColor": "#E2F1FF",
     "titleOutlineColor": "#05070B",
-    "titleOutlineWidth": 2,
+    "titleOutlineWidth": 1,
     "titleOffsetX": 8,
     "titleOffsetY": 6,
     "titlePosition": "top-left",
@@ -201,6 +204,8 @@ This contract defines the JSON RPC bridge, configuration schema, and companion N
 
 - `getState` → returns `FullAppSnapshot`
 - `updateGlobal` `{ patch }` → merges global settings (language, theme, combat, menuTheme, menuOrder) & saves immediately
+  - `combat.systemPosition` uses the same nine anchors as `overlayPosition`; missing or `""` follows the HUD. Lines sharing an anchor stack in title → system → combat order. The system name is shown as logged, without a prefix.
+  - `combat.fontName` and `combat.fontSize` (9–28) apply to system and combat text. `combat.outlineWidth` is 0–3 px; profile `titleOutlineWidth` is 0–6 px. Zero disables the outline.
 - `updateProfile` `{ patch }` → merges profile settings & applies live (thumbnails, hotkeys, FPS/audio Robin sync, CPU affinity)
 - `switchProfile` `{ name }`
 - `createProfile` `{ name, cloneFrom? }`

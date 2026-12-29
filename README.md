@@ -2,12 +2,12 @@
 
 > **纯 Rust 原生单文件 EVE Online 多开实时预览、瞬时热键轮换与战术增强工具（Windows 10 / 11 x64）**
 >
-> **Author**: `black meow cat` · **Version**: `v1.0.6` · **License**: `WTFPL`
+> **Author**: `black meow cat` · **Version**: `v1.0.7` · **License**: `WTFPL`
 
-[![Version](https://img.shields.io/badge/version-v1.0.6-38bdf8?style=flat-square)](https://github.com/gcasdfghjkl/EVE-O-Next/releases)
+[![Version](https://img.shields.io/badge/version-v1.0.7-38bdf8?style=flat-square)](https://github.com/gcasdfghjkl/EVE-O-Next/releases)
 [![Engine](https://img.shields.io/badge/engine-100%25%20Pure%20Rust%20x64-f97316?style=flat-square)](https://www.rust-lang.org/)
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%20%2F%2011%20x64-0ea5e9?style=flat-square)](#快速上手-quick-start)
-[![Footprint](https://img.shields.io/badge/single--file-~1.44%20MB%20EXE-10b981?style=flat-square)](#性能与资源指标实测)
+[![Footprint](https://img.shields.io/badge/single--file-~1.47%20MB%20EXE-10b981?style=flat-square)](#性能与资源指标实测)
 [![License](https://img.shields.io/badge/license-WTFPL-a855f7?style=flat-square)](./LICENSE)
 
 ---
@@ -45,10 +45,13 @@
 
 ### 4. 零 SQLite 实时战斗遥测 HUD（原生中英双语日志）
 - 原生支持**简体中文与英文** EVE 客户端 `Gamelogs` 与 `Local/本地` `Chatlogs`（涵盖伤害命中、远程护盾/装甲维修、过门/离站/频道星系切换与赏金结算）。
-- 在缩略图叠加层（离屏 `CompatibleDC` 双缓冲无闪烁绘制）实时显示**承伤 DPS、输出 DPS、遥修速率、当前所在星系与最新伤害事件行**，并在受击时触发**呼吸渐变（Fade）或高频交替闪烁（Blink）**警报（支持过滤仅玩家攻击）。
+- 缩略图使用逐像素透明合成与圆角描边，显示**承伤 DPS、输出 DPS、遥修速率、当前星系与最新伤害事件**；受击时支持渐变或闪烁警报。
+- 在「预览与标题」中分别选择标题、星系和战斗 HUD 的九宫格位置。星系默认跟随 HUD，点击星系位置即可单独放置。同一位置按标题、星系、战斗数据的顺序排列。标题样式按配置保存，星系和战斗数据共用全局字体；可手输已安装的字体名称，描边宽度设为 0 即可关闭。
+- 星系名称按日志原文显示。建议在「战斗增强」中选择 `Documents\EVE\logs`，同时读取游戏日志和本地频道；也可单独选择 `Gamelogs` 或 `Chatlogs`。每个角色按事件时间更新，同秒优先采用本地频道确认，普通跃迁不会更改星系。
 
 ### 5. 全新战术指挥 WebView2 界面与一键旧配置迁移
 - 内置 **简体中文 / English** 一键切换、**4 套视觉主题**（战术钢蓝 `Tactical` / 黑曜 OLED `Obsidian` / 极光星云 `Aurora` / 明晰昼间 `Light`）、`Ctrl+K` 全局命令面板与自定义右键菜单排序。
+- 缩略图上单击右键打开菜单，按住右键拖动可移动缩略图，`Shift + 右键` 切换多选。
 - **一键导入原版配置**：自动解析并迁入原版 `EVE-O Preview` 目录下的 `Profiles\*\EVE-O Preview.json` 与全局设置（完整保留角色缩略图布局、客户端窗口坐标、轮换分组、快捷键与字体配色）。
 
 ---
@@ -88,6 +91,8 @@
 # 一键编译内置 Robin 伴生 DLL + 单文件主程序并运行全套单元测试与 --self-test 自检
 powershell -ExecutionPolicy Bypass -File .\build_release.ps1
 ```
+
+发布脚本先在构建目录自检，通过后才更新 `dist\rust\eve-o-next.exe` 与校验文件。旧程序按版本和哈希保存在 `dist\versions` 下，不改动配置和运行目录。回退时先退出程序，再将备份中的程序及校验文件复制回 `dist\rust`。
 
 也可以分步手动构建：
 
@@ -147,7 +152,7 @@ EVE-O-Next/
 
 ## English Summary
 
-**EVE-O Next (`v1.0.6`)** by **`black meow cat`** is a clean-room, **100% pure native Rust (`x86_64`)** single-file (`~1.44 MB`) multi-client preview manager and instant hotkey switcher for *EVE Online* on Windows 10/11:
+**EVE-O Next (`v1.0.7`)** by **`black meow cat`** is a clean-room, **100% pure native Rust (`x86_64`)** single-file (`~1.47 MB`) multi-client preview manager and instant hotkey switcher for *EVE Online* on Windows 10/11:
 
 - **Zero `.NET` runtime, zero loose DLLs, zero SQLite disk bloat (`0 MB`), and zero idle WebView2 RAM** (`msedgewebview2.exe` processes completely terminate when closed to the system tray, leaving `~2 MB` idle / `~10.8 MB` with 7 live DWM thumbnails).
 - **Deterministic multi-monitor borderless-fullscreen hotkey cycling** with burst queue coalescing, `< 0.3 ms` synchronous active-border repainting, dedicated low-level keyboard/mouse hook thread, and full mouse middle/side button support.

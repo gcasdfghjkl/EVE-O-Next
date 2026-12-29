@@ -865,13 +865,24 @@ fn run_self_test() -> i32 {
     if let Err(e) = store.create_profile("TestAlpha", None) {
         errors.push(format!("create_profile failed: {}", e));
     }
-    if let Err(e) = store.patch_profile(&json!({ "thumbnailWidth": 220, "thumbnailHeight": 124, "opacity": 0.72 })) {
+    if let Err(e) = store.patch_profile(&json!({ "thumbnailWidth": 220, "thumbnailHeight": 124, "opacity": 0.72,
+        "titleFontName": "Tahoma", "titlePosition": "top-center" })) {
         errors.push(format!("patch_profile failed: {}", e));
+    }
+    if let Err(e) = store.patch_global(&json!({ "combat": {
+        "systemPosition": "bottom-right", "fontName": "Consolas", "outlineWidth": 0
+    }})) {
+        errors.push(format!("patch_global failed: {}", e));
     }
     let reloaded = ConfigStore::open_in(temp_root.clone());
     let config_roundtrip_ok = reloaded.profile.name == "TestAlpha"
         && reloaded.profile.thumbnail_width == 220
-        && reloaded.profile.thumbnail_height == 124;
+        && reloaded.profile.thumbnail_height == 124
+        && reloaded.profile.title_font_name == "Tahoma"
+        && reloaded.profile.title_position == "top-center"
+        && reloaded.global.combat.system_position == "bottom-right"
+        && reloaded.global.combat.font_name == "Consolas"
+        && reloaded.global.combat.outline_width == 0;
     if !config_roundtrip_ok {
         errors.push("config round-trip verification mismatch".into());
     }

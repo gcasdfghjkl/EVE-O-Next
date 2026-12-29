@@ -382,7 +382,9 @@ impl AppManager {
             .filter(|c| !c.character_name.is_empty())
             .map(|c| c.character_name.clone())
             .collect();
-        self.combat.tick(&self.config.global.combat, &char_names);
+        if self.combat.tick(&self.config.global.combat, &char_names) {
+            self.state_dirty = true;
+        }
 
         // Sync Robin DLL FPS & Wwise Audio muting
         let eve_pairs: Vec<(isize, u32)> = clients.iter().filter(|c| c.is_eve).map(|c| (c.hwnd, c.pid)).collect();
@@ -405,7 +407,9 @@ impl AppManager {
         );
 
         // Update clients list & synchronize native DWM thumbnail windows
-        if clients.len() != self.clients.len() {
+        // Logging into a different character can reuse the same client window.
+        if clients.len() != self.clients.len() || clients.iter().zip(&self.clients)
+            .any(|(new, old)| new.hwnd != old.hwnd || new.character_name != old.character_name) {
             self.state_dirty = true;
         }
         self.clients = clients;

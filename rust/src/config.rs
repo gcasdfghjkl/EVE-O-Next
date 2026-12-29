@@ -101,8 +101,15 @@ pub struct CombatConfig {
     pub system_color: String,
     #[serde(default = "default_overlay_pos")]
     pub overlay_position: String,
+    /// Empty keeps the system on the same anchor as the combat readout.
+    #[serde(default)]
+    pub system_position: String,
+    #[serde(default = "default_overlay_font")]
+    pub font_name: String,
     #[serde(default = "default_combat_font_size")]
     pub font_size: u32,
+    #[serde(default = "default_combat_outline")]
+    pub outline_width: u32,
     #[serde(default)]
     pub simulating: bool,
 }
@@ -121,6 +128,9 @@ fn default_repair_color() -> String { "#63B3FF".into() }
 fn default_system_color() -> String { "#C084FC".into() }
 fn default_overlay_pos() -> String { "bottom-left".into() }
 fn default_combat_font_size() -> u32 { 13 }
+fn default_combat_outline() -> u32 { 1 }
+pub const DEFAULT_OVERLAY_FONT: &str = "Segoe UI";
+fn default_overlay_font() -> String { DEFAULT_OVERLAY_FONT.into() }
 
 impl Default for CombatConfig {
     fn default() -> Self {
@@ -147,7 +157,10 @@ impl Default for CombatConfig {
             repair_color: default_repair_color(),
             system_color: default_system_color(),
             overlay_position: default_overlay_pos(),
-            font_size: 13,
+            system_position: String::new(),
+            font_name: default_overlay_font(),
+            font_size: default_combat_font_size(),
+            outline_width: default_combat_outline(),
             simulating: false,
         }
     }
@@ -305,7 +318,7 @@ pub struct ProfileConfig {
     pub highlight_color: String,
     #[serde(default = "default_highlight_thickness")]
     pub highlight_thickness: i32,
-    #[serde(default = "default_title_font")]
+    #[serde(default = "default_overlay_font")]
     pub title_font_name: String,
     #[serde(default = "default_title_font_size")]
     pub title_font_size: f64,
@@ -383,11 +396,10 @@ fn default_max_h() -> i32 { 540 }
 fn default_zoom_factor() -> f64 { 2.0 }
 fn default_zoom_anchor() -> String { "center".into() }
 fn default_highlight_thickness() -> i32 { 3 }
-fn default_title_font() -> String { "Microsoft YaHei UI".into() }
 fn default_title_font_size() -> f64 { 13.0 }
 fn default_title_color() -> String { "#E2F1FF".into() }
 fn default_title_outline_color() -> String { "#05070B".into() }
-fn default_title_outline_width() -> f64 { 2.0 }
+fn default_title_outline_width() -> f64 { 1.0 }
 fn default_title_offset_x() -> i32 { 8 }
 fn default_title_offset_y() -> i32 { 6 }
 fn default_title_position() -> String { "top-left".into() }
@@ -426,12 +438,12 @@ impl Default for ProfileConfig {
             highlight_active: true,
             highlight_color: default_accent_color(),
             highlight_thickness: 3,
-            title_font_name: default_title_font(),
+            title_font_name: default_overlay_font(),
             title_font_size: 13.0,
             title_bold: true,
             title_color: default_title_color(),
             title_outline_color: default_title_outline_color(),
-            title_outline_width: 2.0,
+            title_outline_width: default_title_outline_width(),
             title_offset_x: 8,
             title_offset_y: 6,
             title_position: default_title_position(),

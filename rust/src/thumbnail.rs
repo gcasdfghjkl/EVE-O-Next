@@ -1,3 +1,5 @@
+mod text;
+
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ptr;
@@ -10,17 +12,16 @@ use windows_sys::Win32::Graphics::Dwm::{
     DWM_TNP_RECTDESTINATION, DWM_TNP_SOURCECLIENTAREAONLY, DWM_TNP_VISIBLE,
 };
 use windows_sys::Win32::Graphics::Gdi::{
-    BeginPaint, BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreateFontW, CreatePen,
+    BeginPaint, BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreatePen,
     CreateSolidBrush, DeleteDC, DeleteObject, DrawTextW, Ellipse, EndPaint, FillRect, FrameRect,
     GetDC, InvalidateRect, LineTo, MoveToEx, ReleaseDC, SelectObject, SetBkMode, SetTextColor,
-    StretchBlt, UpdateWindow, ANTIALIASED_QUALITY, DEFAULT_CHARSET, DEFAULT_PITCH, DT_CALCRECT,
-    DT_LEFT, DT_NOCLIP, DT_SINGLELINE, FF_DONTCARE, FW_BOLD, FW_NORMAL, HALFTONE,
-    OUT_DEFAULT_PRECIS, PAINTSTRUCT, PS_SOLID, SRCCOPY, TRANSPARENT,
+    StretchBlt, DT_NOPREFIX, DT_SINGLELINE, HALFTONE, PAINTSTRUCT, PS_SOLID, SRCCOPY, TRANSPARENT,
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows_sys::Win32::System::SystemServices::{MK_RBUTTON, MK_SHIFT};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    GetKeyState, ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT,
-    VK_CONTROL, VK_RBUTTON, VK_SHIFT,
+    GetCapture, GetKeyState, ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT,
+    VK_CONTROL, VK_SHIFT,
 };
 use windows_sys::Win32::UI::Controls::WM_MOUSELEAVE;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
@@ -28,7 +29,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     GetClientRect, GetCursorPos, GetWindowLongW, GetWindowRect, LoadCursorW, PostMessageW,
     RegisterClassExW, SetForegroundWindow, SetLayeredWindowAttributes, SetMenuInfo, SetWindowLongW,
     SetWindowPos, ShowWindow, TrackPopupMenu, CS_HREDRAW, CS_VREDRAW, GWL_STYLE, HWND_NOTOPMOST,
-    HWND_TOPMOST, IDC_ARROW, IDC_SIZEALL, LWA_ALPHA, LWA_COLORKEY, MENUINFO, MF_CHECKED, MF_POPUP,
+    HWND_TOPMOST, IDC_ARROW, IDC_SIZEALL, LWA_ALPHA, MENUINFO, MF_CHECKED, MF_POPUP,
     MF_SEPARATOR, MF_STRING, MF_UNCHECKED, MIM_APPLYTOSUBMENUS, MIM_BACKGROUND, SWP_FRAMECHANGED,
     SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE,
     SW_SHOWNOACTIVATE, TPM_LEFTALIGN, TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_APP, WM_CAPTURECHANGED,
@@ -71,7 +72,6 @@ pub const CMD_RESET_DEFAULT_SIZE: u32 = 1011;
 pub const CMD_UNDOCK: u32 = 1012;
 pub const CMD_UNDO: u32 = 1013;
 
-const CHROMA_KEY: COLORREF = rgb(1, 0, 1);
 const PW_RENDERFULLCONTENT: u32 = 2;
 
 #[link(name = "user32")]
@@ -110,12 +110,12 @@ impl Default for OverlayRenderData {
         Self {
             title: String::new(),
             show_title: true,
-            font_name: "Microsoft YaHei UI".into(),
+            font_name: crate::config::DEFAULT_OVERLAY_FONT.into(),
             font_size: 13.0,
             font_bold: true,
             title_color: rgb(226, 241, 255),
             outline_color: rgb(5, 7, 11),
-            outline_width: 2,
+            outline_width: 1,
             title_offset_x: 8,
             title_offset_y: 6,
             title_position: "top-left".into(),
@@ -168,7 +168,10 @@ struct OverlayVisualStamp {
     show_sys: bool,
     show_events: bool,
     hud_pos: String,
+    system_pos: String,
+    hud_font: String,
     hud_font_size: u32,
+    hud_outline: u32,
     in_col: String,
     out_col: String,
     rep_col: String,
@@ -237,7 +240,10 @@ impl OverlayRenderData {
             show_sys: self.combat_cfg.show_solar_system,
             show_events: self.combat_cfg.show_damage_events,
             hud_pos: self.combat_cfg.overlay_position.clone(),
+            system_pos: self.combat_cfg.system_position.clone(),
+            hud_font: self.combat_cfg.font_name.clone(),
             hud_font_size: self.combat_cfg.font_size,
+            hud_outline: self.combat_cfg.outline_width,
             in_col: self.combat_cfg.incoming_color.clone(),
             out_col: self.combat_cfg.outgoing_color.clone(),
             rep_col: self.combat_cfg.repair_color.clone(),
@@ -276,7 +282,6 @@ struct ThumbWindowState {
 thread_local! {
     static CLASSES_REGISTERED: RefCell<bool> = const { RefCell::new(false) };
     static THUMB_STATES: RefCell<HashMap<HWND, ThumbWindowState>> = RefCell::new(HashMap::new());
-    static OVERLAY_STATES: RefCell<HashMap<HWND, (OverlayRenderData, OverlayVisualStamp)>> = RefCell::new(HashMap::new());
     static REGION_STATES: RefCell<HashMap<HWND, (String, String, HWND)>> = RefCell::new(HashMap::new());
 }
 
@@ -309,7 +314,7 @@ pub fn ensure_window_classes() {
             let wc_ov = WNDCLASSEXW {
                 cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
                 style: CS_HREDRAW | CS_VREDRAW,
-                lpfnWndProc: Some(overlay_wnd_proc),
+                lpfnWndProc: Some(DefWindowProcW),
                 cbClsExtra: 0,
                 cbWndExtra: 0,
                 hInstance: hinst,
@@ -360,6 +365,7 @@ pub struct ThumbnailWindow {
     show_frames: bool,
     maintain_aspect: bool,
     alpha: u8,
+    overlay_stamp: Option<OverlayVisualStamp>,
 }
 
 impl ThumbnailWindow {
@@ -429,9 +435,6 @@ impl ThumbnailWindow {
                 hinst,
                 ptr::null(),
             );
-            if overlay_hwnd != 0 {
-                SetLayeredWindowAttributes(overlay_hwnd, CHROMA_KEY, 255, LWA_COLORKEY);
-            }
 
             THUMB_STATES.with(|m| {
                 m.borrow_mut().insert(
@@ -455,13 +458,6 @@ impl ThumbnailWindow {
                     },
                 );
             });
-            if overlay_hwnd != 0 {
-                OVERLAY_STATES.with(|m| {
-                    let def = OverlayRenderData::default();
-                    let stamp = def.visual_stamp();
-                    m.borrow_mut().insert(overlay_hwnd, (def, stamp));
-                });
-            }
 
             let mut dwm_handle: isize = 0;
             if !compatibility_mode {
@@ -489,6 +485,7 @@ impl ThumbnailWindow {
                 show_frames,
                 maintain_aspect: false,
                 alpha,
+                overlay_stamp: None,
             })
         }
     }
@@ -528,6 +525,9 @@ impl ThumbnailWindow {
             return;
         }
 
+        if self.width != new_w || self.height != new_h {
+            self.overlay_stamp = None;
+        }
         self.x = x;
         self.y = y;
         self.width = new_w;
@@ -658,29 +658,17 @@ impl ThumbnailWindow {
         });
     }
 
-    pub fn update_overlay(&self, data: OverlayRenderData) {
-        if self.overlay_hwnd == 0 {
+    pub fn update_overlay(&mut self, data: OverlayRenderData) {
+        if self.overlay_hwnd == 0 || !self.visible {
             return;
         }
         let next_stamp = data.visual_stamp();
-        let changed = OVERLAY_STATES.with(|m| {
-            let mut map = m.borrow_mut();
-            if let Some(existing) = map.get(&self.overlay_hwnd) {
-                if existing.1 == next_stamp {
-                    return false;
-                }
-            }
-            map.insert(self.overlay_hwnd, (data, next_stamp));
-            true
-        });
-        if changed {
-            unsafe {
-                InvalidateRect(self.overlay_hwnd, ptr::null(), 0);
-                if self.visible {
-                    // Paint active border / HUD synchronously (<0.2ms) so hotkey switches show zero visual lag
-                    UpdateWindow(self.overlay_hwnd);
-                }
-            }
+        if self.overlay_stamp.as_ref() == Some(&next_stamp) {
+            return;
+        }
+        // Layered windows retain their last surface. Retry a failed submission on the next sync.
+        if unsafe { render_overlay(self.overlay_hwnd, self.width, self.height, &data) } {
+            self.overlay_stamp = Some(next_stamp);
         }
     }
 
@@ -713,7 +701,6 @@ impl Drop for ThumbnailWindow {
                 self.dwm_handle = 0;
             }
             if self.overlay_hwnd != 0 {
-                OVERLAY_STATES.with(|m| { m.borrow_mut().remove(&self.overlay_hwnd); });
                 DestroyWindow(self.overlay_hwnd);
                 self.overlay_hwnd = 0;
             }
@@ -936,7 +923,7 @@ unsafe extern "system" fn thumb_wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, l
         WM_MOUSEMOVE => {
             let mut pt = POINT { x: 0, y: 0 };
             GetCursorPos(&mut pt);
-            let rbutton_physically_down = (GetKeyState(VK_RBUTTON as i32) as u16 & 0x8000) != 0;
+            let rbutton_physically_down = wparam & MK_RBUTTON as usize != 0;
 
             let mut start_drag: Option<(HWND, HWND)> = None;
             let mut move_drag: Option<(HWND, HWND, i32, i32)> = None;
@@ -1012,8 +999,9 @@ unsafe extern "system" fn thumb_wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, l
             return 0;
         }
         WM_RBUTTONUP => {
-            ReleaseCapture();
-            let shift = (GetKeyState(VK_SHIFT as i32) as u16 & 0x8000) != 0;
+            // ReleaseCapture synchronously re-enters WM_CAPTURECHANGED. Consume the
+            // gesture before that handler clears it, and drop the RefCell borrow first.
+            let shift = wparam & MK_SHIFT as usize != 0;
             let state = THUMB_STATES.with(|m| {
                 if let Some(st) = m.borrow_mut().get_mut(&hwnd) {
                     let was_dragging = st.dragging || st.interactive_move;
@@ -1038,6 +1026,9 @@ unsafe extern "system" fn thumb_wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, l
                 }
                 None
             });
+            if GetCapture() == hwnd {
+                ReleaseCapture();
+            }
             if let Some((was_dragging, notify, src, menu_order, lang, menu_theme, maintain_aspect, is_skipped, is_docked)) = state {
                 if was_dragging {
                     PostMessageW(notify, WM_THUMB_DRAG_END, src as WPARAM, 0);
@@ -1062,6 +1053,72 @@ unsafe extern "system" fn thumb_wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, l
         _ => {}
     }
     DefWindowProcW(hwnd, msg, wparam, lparam)
+}
+
+#[cfg(test)]
+mod mouse_tests {
+    use super::*;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        EndMenu, KillTimer, PeekMessageW, SendMessageW, SetTimer, MSG, PM_REMOVE, WM_KEYDOWN,
+    };
+
+    unsafe fn next_action() -> Option<(u32, WPARAM, LPARAM)> {
+        let mut msg: MSG = std::mem::zeroed();
+        (PeekMessageW(&mut msg, 0, WM_THUMB_DRAG_END, WM_THUMB_CONTEXT_CMD, PM_REMOVE) != 0)
+            .then_some((msg.message, msg.wParam, msg.lParam))
+    }
+
+    #[test]
+    fn right_release_preserves_click_drag_and_capture_loss() {
+        let thumb = ThumbnailWindow::create(42, 0, -32000, -32000, 120, 80, false, false, 1.0, true).unwrap();
+        let hwnd = thumb.thumb_hwnd;
+        unsafe {
+            SendMessageW(hwnd, WM_RBUTTONDOWN, MK_RBUTTON as usize, 0);
+            assert_eq!(GetCapture(), hwnd);
+            SendMessageW(hwnd, WM_RBUTTONUP, MK_SHIFT as usize, 0);
+            assert_eq!(GetCapture(), 0);
+            assert_eq!(next_action(), Some((WM_THUMB_TOGGLE_SELECT, 42, 0)));
+
+            SendMessageW(hwnd, WM_RBUTTONDOWN, MK_RBUTTON as usize, 0);
+            THUMB_STATES.with(|m| m.borrow_mut().get_mut(&hwnd).unwrap().drag_start_cursor.x -= 100);
+            SendMessageW(hwnd, WM_MOUSEMOVE, MK_RBUTTON as usize, 0);
+            SendMessageW(hwnd, WM_RBUTTONUP, MK_SHIFT as usize, 0);
+            assert_eq!(next_action(), Some((WM_THUMB_DRAG_END, 42, 0)));
+            assert_eq!(next_action(), None);
+
+            SendMessageW(hwnd, WM_RBUTTONDOWN, MK_RBUTTON as usize, 0);
+            SetCapture(thumb.overlay_hwnd);
+            SendMessageW(hwnd, WM_RBUTTONUP, MK_SHIFT as usize, 0);
+            assert_eq!(GetCapture(), thumb.overlay_hwnd);
+            ReleaseCapture();
+            assert_eq!(next_action(), None);
+        }
+    }
+
+    #[test]
+    #[ignore = "shows a native popup briefly; run on an interactive Windows desktop"]
+    fn right_click_opens_native_menu_and_dispatches_command() {
+        use windows_sys::Win32::UI::Input::KeyboardAndMouse::{VK_DOWN, VK_RETURN};
+        unsafe extern "system" fn choose(hwnd: HWND, _: u32, id: usize, _: u32) {
+            KillTimer(hwnd, id);
+            // The popup loop captures input on its own window in this test thread.
+            let owner = GetCapture();
+            if owner == 0 || owner == hwnd { return; }
+            PostMessageW(owner, WM_KEYDOWN, VK_DOWN as usize, 1);
+            PostMessageW(owner, WM_KEYDOWN, VK_RETURN as usize, 1);
+        }
+        unsafe extern "system" fn cancel(_: HWND, _: u32, _: usize, _: u32) { EndMenu(); }
+        let thumb = ThumbnailWindow::create(42, 0, -32000, -32000, 120, 80, false, false, 1.0, true).unwrap();
+        let hwnd = thumb.thumb_hwnd;
+        unsafe {
+            assert_ne!(SetTimer(hwnd, 1, 100, Some(choose)), 0);
+            assert_ne!(SetTimer(hwnd, 2, 1500, Some(cancel)), 0);
+            SendMessageW(hwnd, WM_RBUTTONDOWN, MK_RBUTTON as usize, 0);
+            SendMessageW(hwnd, WM_RBUTTONUP, 0, 0);
+            KillTimer(hwnd, 2);
+            assert_eq!(next_action(), Some((WM_THUMB_CONTEXT_CMD, 42, CMD_MINIMIZE as LPARAM)));
+        }
+    }
 }
 
 unsafe fn show_thumbnail_context_menu(
@@ -1263,11 +1320,7 @@ fn blend_colorref(base: COLORREF, over: COLORREF, t: f32) -> COLORREF {
     let r = (((base & 0xFF) as f32) * inv + ((over & 0xFF) as f32) * t).round() as u8;
     let g = ((((base >> 8) & 0xFF) as f32) * inv + (((over >> 8) & 0xFF) as f32) * t).round() as u8;
     let b = ((((base >> 16) & 0xFF) as f32) * inv + (((over >> 16) & 0xFF) as f32) * t).round() as u8;
-    let mut c = rgb(r, g, b);
-    if c == CHROMA_KEY {
-        c = rgb(2, 0, 2);
-    }
-    c
+    rgb(r, g, b)
 }
 
 /// Normalize any 9-point anchor name (including legacy cardinal names and center/middle variants)
@@ -1287,335 +1340,118 @@ pub fn normalize_anchor(raw: &str) -> &'static str {
     }
 }
 
-unsafe extern "system" fn overlay_wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
-    if msg == WM_ERASEBKGND {
-        return 1;
+unsafe fn render_overlay(hwnd: HWND, w: i32, h: i32, d: &OverlayRenderData) -> bool {
+    let Some(mut surface) = text::Surface::new(w, h) else { return false };
+    let hdc = surface.dc;
+    surface.begin_shapes();
+    let op_scale = (d.combat_cfg.flash_opacity_percent.clamp(5, 100) as f32) / 100.0;
+    let raw_int = d.combat.flash_intensity.clamp(0.0, 1.0);
+    let flash_active = d.combat.flashing && raw_int > 0.04;
+    let flash_weight = (raw_int * (0.35 + 0.65 * op_scale)).clamp(0.0, 1.0);
+
+    // 1. Active highlight border
+    if d.active && d.highlight_active && d.highlight_thickness > 0 {
+        let br = CreateSolidBrush(d.highlight_color);
+        for i in 0..d.highlight_thickness.clamp(1, 12) {
+            let r = RECT { left: i, top: i, right: w - i, bottom: h - i };
+            FrameRect(hdc, &r, br);
+        }
+        DeleteObject(br);
     }
-    if msg == WM_PAINT {
-        let mut ps: PAINTSTRUCT = std::mem::zeroed();
-        let screen_hdc = BeginPaint(hwnd, &mut ps);
-        let mut rc = RECT { left: 0, top: 0, right: 0, bottom: 0 };
-        GetClientRect(hwnd, &mut rc);
-        let w = (rc.right - rc.left).max(1);
-        let h = (rc.bottom - rc.top).max(1);
 
-        // Offscreen double-buffer eliminates GDI chroma-key erase flicker!
-        let mem_dc = CreateCompatibleDC(screen_hdc);
-        let mem_bmp = CreateCompatibleBitmap(screen_hdc, w, h);
-        let (hdc, old_bmp) = if mem_dc != 0 && mem_bmp != 0 {
-            (mem_dc, SelectObject(mem_dc, mem_bmp))
-        } else {
-            (screen_hdc, 0)
-        };
+    // 2. Damage flash border (drawn over/inside active border with live fade/blink & opacity scaling!)
+    if flash_active {
+        let raw_flash = color_to_colorref(&d.combat_cfg.flash_color, rgb(255, 91, 91));
+        let target = d.combat_cfg.flash_target.as_str();
+        if target == "thumbnail" || target == "both" {
+            let base_col = if d.active && d.highlight_active {
+                d.highlight_color
+            } else {
+                rgb(24, 10, 14)
+            };
+            let effective_col = blend_colorref(base_col, raw_flash, flash_weight);
+            let band = (2.0 + 4.0 * op_scale * raw_int).round().clamp(2.0, 6.0) as i32;
+            let br = CreateSolidBrush(effective_col);
+            for i in 0..band {
+                let r = RECT { left: i, top: i, right: w - i, bottom: h - i };
+                FrameRect(hdc, &r, br);
+            }
+            DeleteObject(br);
+        }
+    }
 
-        // Fill with transparent chroma key
-        let key_br = CreateSolidBrush(CHROMA_KEY);
-        let full_rc = RECT { left: 0, top: 0, right: w, bottom: h };
-        FillRect(hdc, &full_rc, key_br);
-        DeleteObject(key_br);
+    // 3. Multi-select yellow outline
+    if d.selected {
+        let br = CreateSolidBrush(rgb(250, 204, 21));
+        for i in 0..3 {
+            let r = RECT { left: i + 2, top: i + 2, right: w - i - 2, bottom: h - i - 2 };
+            FrameRect(hdc, &r, br);
+        }
+        DeleteObject(br);
+    }
 
-        let data = OVERLAY_STATES.with(|m| m.borrow().get(&hwnd).map(|x| x.0.clone()));
-        if let Some(d) = data {
-            SetBkMode(hdc, TRANSPARENT as i32);
-
-            let op_scale = (d.combat_cfg.flash_opacity_percent.clamp(5, 100) as f32) / 100.0;
-            let raw_int = d.combat.flash_intensity.clamp(0.0, 1.0);
-            let flash_active = d.combat.flashing && raw_int > 0.04;
-            let flash_weight = (raw_int * (0.35 + 0.65 * op_scale)).clamp(0.0, 1.0);
-
-            // 1. Active highlight border
-            if d.active && d.highlight_active && d.highlight_thickness > 0 {
-                let br = CreateSolidBrush(d.highlight_color);
-                for i in 0..d.highlight_thickness.clamp(1, 12) {
-                    let r = RECT { left: i, top: i, right: w - i, bottom: h - i };
-                    FrameRect(hdc, &r, br);
-                }
+    // Skip cycling indicator (all 5 styles: slash, cross, badge, dim, none)
+    if d.skipped && d.skip_style != "none" {
+        match d.skip_style.as_str() {
+            "badge" => {
+                let bw = 36;
+                let bh = 16;
+                let bx = (w - bw - 6).max(4);
+                let by = 6;
+                let pill = RECT { left: bx, top: by, right: bx + bw, bottom: by + bh };
+                let br = CreateSolidBrush(d.skip_color);
+                FillRect(hdc, &pill, br);
                 DeleteObject(br);
             }
-
-            // 2. Damage flash border (drawn over/inside active border with live fade/blink & opacity scaling!)
-            if flash_active {
-                let raw_flash = color_to_colorref(&d.combat_cfg.flash_color, rgb(255, 91, 91));
-                let target = d.combat_cfg.flash_target.as_str();
-                if target == "thumbnail" || target == "both" {
-                    let base_col = if d.active && d.highlight_active {
-                        d.highlight_color
-                    } else {
-                        rgb(24, 10, 14)
-                    };
-                    let effective_col = blend_colorref(base_col, raw_flash, flash_weight);
-                    let band = (2.0 + 4.0 * op_scale * raw_int).round().clamp(2.0, 6.0) as i32;
-                    let br = CreateSolidBrush(effective_col);
-                    for i in 0..band {
-                        let r = RECT { left: i, top: i, right: w - i, bottom: h - i };
-                        FrameRect(hdc, &r, br);
-                    }
-                    DeleteObject(br);
-                }
-            }
-
-            // 3. Multi-select yellow outline
-            if d.selected {
-                let br = CreateSolidBrush(rgb(250, 204, 21));
-                for i in 0..3 {
-                    let r = RECT { left: i + 2, top: i + 2, right: w - i - 2, bottom: h - i - 2 };
-                    FrameRect(hdc, &r, br);
-                }
+            "dim" => {
+                let dim_col = blend_colorref(rgb(18, 22, 30), d.skip_color, 0.65);
+                let br = CreateSolidBrush(dim_col);
+                let r1 = RECT { left: 3, top: 3, right: w - 3, bottom: h - 3 };
+                let r2 = RECT { left: 5, top: 5, right: w - 5, bottom: h - 5 };
+                FrameRect(hdc, &r1, br);
+                FrameRect(hdc, &r2, br);
                 DeleteObject(br);
             }
-
-            // 4. Character title with crisp GDI outline & canonical 9-point positioning
-            if d.show_title && !d.title.is_empty() {
-                let weight = if d.font_bold { FW_BOLD } else { FW_NORMAL };
-                let font_h = -(d.font_size.clamp(8.0, 36.0) * 1.33).round() as i32;
-                let fname = to_wide(&d.font_name);
-                let hfont = CreateFontW(
-                    font_h, 0, 0, 0, weight as i32, 0, 0, 0, DEFAULT_CHARSET as u32,
-                    OUT_DEFAULT_PRECIS as u32, 0, ANTIALIASED_QUALITY as u32,
-                    (DEFAULT_PITCH | FF_DONTCARE) as u32, fname.as_ptr(),
+            "cross" => {
+                let pen = CreatePen(PS_SOLID as i32, 2, d.skip_color);
+                let old_pen = SelectObject(hdc, pen);
+                let cx = (w - 16).max(12);
+                let cy = 14;
+                MoveToEx(hdc, cx - 6, cy - 6, ptr::null_mut());
+                LineTo(hdc, cx + 6, cy + 6);
+                MoveToEx(hdc, cx + 6, cy - 6, ptr::null_mut());
+                LineTo(hdc, cx - 6, cy + 6);
+                SelectObject(hdc, old_pen);
+                DeleteObject(pen);
+            }
+            _ => {
+                let pen = CreatePen(PS_SOLID as i32, 2, d.skip_color);
+                let old_pen = SelectObject(hdc, pen);
+                let cx = (w - 16).max(12);
+                let cy = 14;
+                let hollow = windows_sys::Win32::Graphics::Gdi::GetStockObject(
+                    windows_sys::Win32::Graphics::Gdi::NULL_BRUSH as i32,
                 );
-                let old_font = SelectObject(hdc, hfont);
-                let title_col = if flash_active && (d.combat_cfg.flash_target == "title" || d.combat_cfg.flash_target == "both") {
-                    let raw_flash = color_to_colorref(&d.combat_cfg.flash_color, d.title_color);
-                    blend_colorref(d.title_color, raw_flash, flash_weight)
-                } else {
-                    d.title_color
-                };
-                let (tx, ty) = compute_9point_pos(hdc, &d.title, w, h, &d.title_position, d.title_offset_x, d.title_offset_y);
-                draw_outlined_text(hdc, &d.title, tx, ty, title_col, d.outline_color, d.outline_width.clamp(0, 3));
-                SelectObject(hdc, old_font);
-                DeleteObject(hfont);
-            }
-
-            // 5. Skip cycling indicator (all 5 styles: slash, cross, badge, dim, none)
-            if d.skipped && d.skip_style != "none" {
-                match d.skip_style.as_str() {
-                    "badge" => {
-                        let bw = 36;
-                        let bh = 16;
-                        let bx = (w - bw - 6).max(4);
-                        let by = 6;
-                        let pill = RECT { left: bx, top: by, right: bx + bw, bottom: by + bh };
-                        let br = CreateSolidBrush(d.skip_color);
-                        FillRect(hdc, &pill, br);
-                        DeleteObject(br);
-                        let fname = to_wide("Segoe UI");
-                        let bfont = CreateFontW(
-                            -11, 0, 0, 0, FW_BOLD as i32, 0, 0, 0, DEFAULT_CHARSET as u32,
-                            OUT_DEFAULT_PRECIS as u32, 0, ANTIALIASED_QUALITY as u32,
-                            (DEFAULT_PITCH | FF_DONTCARE) as u32, fname.as_ptr(),
-                        );
-                        let old_f = SelectObject(hdc, bfont);
-                        draw_outlined_text(hdc, "SKIP", bx + 5, by + 1, rgb(255, 255, 255), rgb(10, 12, 18), 1);
-                        SelectObject(hdc, old_f);
-                        DeleteObject(bfont);
-                    }
-                    "dim" => {
-                        let dim_col = blend_colorref(rgb(18, 22, 30), d.skip_color, 0.65);
-                        let br = CreateSolidBrush(dim_col);
-                        let r1 = RECT { left: 3, top: 3, right: w - 3, bottom: h - 3 };
-                        let r2 = RECT { left: 5, top: 5, right: w - 5, bottom: h - 5 };
-                        FrameRect(hdc, &r1, br);
-                        FrameRect(hdc, &r2, br);
-                        DeleteObject(br);
-                        let fname = to_wide("Segoe UI");
-                        let bfont = CreateFontW(
-                            -11, 0, 0, 0, FW_BOLD as i32, 0, 0, 0, DEFAULT_CHARSET as u32,
-                            OUT_DEFAULT_PRECIS as u32, 0, ANTIALIASED_QUALITY as u32,
-                            (DEFAULT_PITCH | FF_DONTCARE) as u32, fname.as_ptr(),
-                        );
-                        let old_f = SelectObject(hdc, bfont);
-                        draw_outlined_text(hdc, "SKIP", (w - 38).max(6), 7, d.skip_color, rgb(5, 7, 11), 1);
-                        SelectObject(hdc, old_f);
-                        DeleteObject(bfont);
-                    }
-                    "cross" => {
-                        let pen = CreatePen(PS_SOLID as i32, 2, d.skip_color);
-                        let old_pen = SelectObject(hdc, pen);
-                        let cx = (w - 16).max(12);
-                        let cy = 14;
-                        MoveToEx(hdc, cx - 6, cy - 6, ptr::null_mut());
-                        LineTo(hdc, cx + 6, cy + 6);
-                        MoveToEx(hdc, cx + 6, cy - 6, ptr::null_mut());
-                        LineTo(hdc, cx - 6, cy + 6);
-                        SelectObject(hdc, old_pen);
-                        DeleteObject(pen);
-                    }
-                    _ => {
-                        let pen = CreatePen(PS_SOLID as i32, 2, d.skip_color);
-                        let old_pen = SelectObject(hdc, pen);
-                        let cx = (w - 16).max(12);
-                        let cy = 14;
-                        let hollow = windows_sys::Win32::Graphics::Gdi::GetStockObject(
-                            windows_sys::Win32::Graphics::Gdi::NULL_BRUSH as i32,
-                        );
-                        let old_br = SelectObject(hdc, hollow);
-                        Ellipse(hdc, cx - 7, cy - 7, cx + 7, cy + 7);
-                        MoveToEx(hdc, cx - 5, cy - 5, ptr::null_mut());
-                        LineTo(hdc, cx + 5, cy + 5);
-                        SelectObject(hdc, old_br);
-                        SelectObject(hdc, old_pen);
-                        DeleteObject(pen);
-                    }
-                }
-            }
-
-            // 6. Combat telemetry HUD overlay (Solar System, IN/OUT DPS, Repairs, Recent Damage Event)
-            if d.combat_cfg.enabled || d.combat_cfg.simulating {
-                let mut lines: Vec<(String, COLORREF)> = Vec::new();
-                if d.combat_cfg.show_solar_system && !d.combat.solar_system.is_empty() {
-                    lines.push((
-                        format!("SYS {}", d.combat.solar_system),
-                        color_to_colorref(&d.combat_cfg.system_color, rgb(192, 132, 252)),
-                    ));
-                }
-                if d.combat_cfg.show_incoming && d.combat.incoming_dps > 0.0 {
-                    lines.push((
-                        format!("IN {:.0}/s", d.combat.incoming_dps),
-                        color_to_colorref(&d.combat_cfg.incoming_color, rgb(255, 122, 112)),
-                    ));
-                }
-                if d.combat_cfg.show_outgoing && d.combat.outgoing_dps > 0.0 {
-                    lines.push((
-                        format!("OUT {:.0}/s", d.combat.outgoing_dps),
-                        color_to_colorref(&d.combat_cfg.outgoing_color, rgb(99, 230, 190)),
-                    ));
-                }
-                if d.combat_cfg.show_repairs && (d.combat.incoming_rep > 0.0 || d.combat.outgoing_rep > 0.0) {
-                    lines.push((
-                        format!("REP +{:.0}/s", d.combat.incoming_rep + d.combat.outgoing_rep),
-                        color_to_colorref(&d.combat_cfg.repair_color, rgb(99, 179, 255)),
-                    ));
-                }
-                if d.combat_cfg.show_damage_events && !d.combat.latest_event_line.is_empty() {
-                    let ev_col = if d.combat.latest_event_line.starts_with('-') {
-                        color_to_colorref(&d.combat_cfg.incoming_color, rgb(255, 150, 138))
-                    } else {
-                        color_to_colorref(&d.combat_cfg.outgoing_color, rgb(134, 239, 206))
-                    };
-                    lines.push((d.combat.latest_event_line.clone(), ev_col));
-                }
-                if !lines.is_empty() {
-                    let fh = -(d.combat_cfg.font_size.clamp(9, 24) as f64 * 1.25).round() as i32;
-                    let fname = to_wide("Microsoft YaHei UI");
-                    let hfont = CreateFontW(
-                        fh, 0, 0, 0, FW_BOLD as i32, 0, 0, 0, DEFAULT_CHARSET as u32,
-                        OUT_DEFAULT_PRECIS as u32, 0, ANTIALIASED_QUALITY as u32,
-                        (DEFAULT_PITCH | FF_DONTCARE) as u32, fname.as_ptr(),
-                    );
-                    let old_font = SelectObject(hdc, hfont);
-                    let line_h = (d.combat_cfg.font_size.clamp(9, 24) + 3) as i32;
-                    let block_h = lines.len() as i32 * line_h;
-                    let norm_pos = normalize_anchor(&d.combat_cfg.overlay_position);
-                    let start_y = if norm_pos.starts_with("top") {
-                        26
-                    } else if norm_pos.starts_with("middle") || norm_pos == "center" {
-                        ((h - block_h) / 2).max(16)
-                    } else {
-                        (h - 6 - block_h).max(24)
-                    };
-                    for (idx, (text, col)) in lines.iter().enumerate() {
-                        let wide = to_wide(text);
-                        let mut calc = RECT { left: 0, top: 0, right: 0, bottom: 0 };
-                        DrawTextW(hdc, wide.as_ptr(), (wide.len() - 1) as i32, &mut calc, DT_CALCRECT | DT_SINGLELINE);
-                        let tw = calc.right - calc.left;
-                        let tx = if norm_pos.ends_with("right") {
-                            (w - tw - 8).max(6)
-                        } else if norm_pos.ends_with("center") || norm_pos == "center" {
-                            ((w - tw) / 2).max(6)
-                        } else {
-                            8
-                        };
-                        draw_outlined_text(hdc, text, tx, start_y + idx as i32 * line_h, *col, rgb(4, 6, 10), 1);
-                    }
-                    SelectObject(hdc, old_font);
-                    DeleteObject(hfont);
-                }
-            }
-
-            // 7. Drag-docking hint ("Release to dock")
-            if let Some(ref hint) = d.dock_hint {
-                let banner = RECT { left: 4, top: h / 2 - 14, right: w - 4, bottom: h / 2 + 14 };
-                let br = CreateSolidBrush(rgb(250, 204, 21));
-                FillRect(hdc, &banner, br);
-                DeleteObject(br);
-                draw_outlined_text(hdc, hint, 10, h / 2 - 9, rgb(10, 14, 22), rgb(250, 204, 21), 0);
-            }
-        }
-
-        if hdc == mem_dc {
-            BitBlt(screen_hdc, 0, 0, w, h, mem_dc, 0, 0, SRCCOPY);
-            SelectObject(mem_dc, old_bmp);
-            DeleteObject(mem_bmp);
-            DeleteDC(mem_dc);
-        } else {
-            if mem_bmp != 0 {
-                DeleteObject(mem_bmp);
-            }
-            if mem_dc != 0 {
-                DeleteDC(mem_dc);
-            }
-        }
-
-        EndPaint(hwnd, &ps);
-        return 0;
-    }
-    DefWindowProcW(hwnd, msg, wparam, lparam)
-}
-
-unsafe fn compute_9point_pos(
-    hdc: windows_sys::Win32::Graphics::Gdi::HDC,
-    text: &str,
-    w: i32,
-    h: i32,
-    pos: &str,
-    ox: i32,
-    oy: i32,
-) -> (i32, i32) {
-    let wide = to_wide(text);
-    let mut calc = RECT { left: 0, top: 0, right: 0, bottom: 0 };
-    DrawTextW(hdc, wide.as_ptr(), (wide.len() - 1) as i32, &mut calc, DT_CALCRECT | DT_SINGLELINE);
-    let tw = calc.right - calc.left;
-    let th = calc.bottom - calc.top;
-    match normalize_anchor(pos) {
-        "top-center" => ((w - tw) / 2, oy),
-        "top-right" => (w - tw - ox, oy),
-        "middle-left" => (ox, (h - th) / 2),
-        "center" => ((w - tw) / 2, (h - th) / 2),
-        "middle-right" => (w - tw - ox, (h - th) / 2),
-        "bottom-left" => (ox, h - th - oy),
-        "bottom-center" => ((w - tw) / 2, h - th - oy),
-        "bottom-right" => (w - tw - ox, h - th - oy),
-        _ => (ox, oy), // top-left
-    }
-}
-
-unsafe fn draw_outlined_text(
-    hdc: windows_sys::Win32::Graphics::Gdi::HDC,
-    text: &str,
-    x: i32,
-    y: i32,
-    fg: COLORREF,
-    outline: COLORREF,
-    width: i32,
-) {
-    let wide = to_wide(text);
-    let len = (wide.len() - 1) as i32;
-    if width > 0 {
-        SetTextColor(hdc, outline);
-        for dx in -width..=width {
-            for dy in -width..=width {
-                if dx == 0 && dy == 0 {
-                    continue;
-                }
-                let mut r = RECT { left: x + dx, top: y + dy, right: x + dx + 800, bottom: y + dy + 60 };
-                DrawTextW(hdc, wide.as_ptr(), len, &mut r, DT_LEFT | DT_SINGLELINE | DT_NOCLIP);
+                let old_br = SelectObject(hdc, hollow);
+                Ellipse(hdc, cx - 7, cy - 7, cx + 7, cy + 7);
+                MoveToEx(hdc, cx - 5, cy - 5, ptr::null_mut());
+                LineTo(hdc, cx + 5, cy + 5);
+                SelectObject(hdc, old_br);
+                SelectObject(hdc, old_pen);
+                DeleteObject(pen);
             }
         }
     }
-    SetTextColor(hdc, fg);
-    let mut r = RECT { left: x, top: y, right: x + 800, bottom: y + 60 };
-    DrawTextW(hdc, wide.as_ptr(), len, &mut r, DT_LEFT | DT_SINGLELINE | DT_NOCLIP);
+
+    let title_col = if flash_active && (d.combat_cfg.flash_target == "title" || d.combat_cfg.flash_target == "both") {
+        let raw_flash = color_to_colorref(&d.combat_cfg.flash_color, d.title_color);
+        blend_colorref(d.title_color, raw_flash, flash_weight)
+    } else {
+        d.title_color
+    };
+    surface.finish_shapes();
+    text::draw_labels(&mut surface, d, title_col);
+    surface.present(hwnd)
 }
 
 unsafe extern "system" fn region_wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
@@ -1636,7 +1472,10 @@ unsafe extern "system" fn region_wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, 
             DeleteObject(border);
             let label = REGION_STATES.with(|m| m.borrow().get(&hwnd).map(|(_, n, _)| n.clone()).unwrap_or_default());
             SetBkMode(hdc, TRANSPARENT as i32);
-            draw_outlined_text(hdc, &label, 10, 10, rgb(254, 240, 138), rgb(10, 10, 10), 1);
+            let wide = to_wide(&label);
+            let mut bounds = RECT { left: 10, top: 10, ..rc };
+            SetTextColor(hdc, rgb(254, 240, 138));
+            DrawTextW(hdc, wide.as_ptr(), -1, &mut bounds, DT_SINGLELINE | DT_NOPREFIX);
             EndPaint(hwnd, &ps);
             return 0;
         }
@@ -1745,11 +1584,24 @@ pub fn run_dwm_synthetic_self_test() -> Result<(bool, isize), String> {
         if src == 0 {
             return Err("Failed to create synthetic source HWND".into());
         }
-        let thumb = ThumbnailWindow::create(src, 0, -32000, -32000, 192, 108, false, false, 0.85, false)?;
+        let mut thumb = ThumbnailWindow::create(src, 0, -32000, -32000, 192, 108, false, false, 0.85, false)?;
         let dwm_ok = thumb.dwm_handle != 0;
         let dwm_h = thumb.dwm_handle;
+        let mut overlay = OverlayRenderData { title: "EVE - A & B".into(), active: true, ..Default::default() };
+        overlay.combat.solar_system = "吉他".into();
+        overlay.combat_cfg.system_position = "bottom-right".into();
+        thumb.set_visible(true);
+        thumb.update_overlay(overlay.clone());
+        let painted = thumb.overlay_stamp.is_some();
+        thumb.set_bounds(-32000, -32000, 256, 144, false, 0.85);
+        let invalidated = thumb.overlay_stamp.is_none();
+        thumb.update_overlay(overlay);
+        let repainted = thumb.overlay_stamp.is_some();
         drop(thumb);
         DestroyWindow(src);
+        if !painted || !invalidated || !repainted {
+            return Err("Layered text overlay submission or resize failed".into());
+        }
         Ok((dwm_ok, dwm_h))
     }
 }

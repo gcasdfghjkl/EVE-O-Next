@@ -1,6 +1,7 @@
 //! Pure-Rust zero-dependency Windows x64 COFF `.rsrc` resource embedder.
 //! Embeds `assets/eve-o-next.ico` as RT_GROUP_ICON (ID 1) + RT_ICON (IDs 1..=N)
 //! so Windows Explorer, Taskbar, Alt-Tab, and System Tray all display the custom icon.
+//! RT_VERSION uses the same Cargo version as the tray and --version.
 
 use std::env;
 use std::fs;
@@ -51,6 +52,51 @@ fn align4(buf: &mut Vec<u8>) {
     }
 }
 
+// VERSIONINFO nodes have a byte length, value length (UTF-16 units for text),
+// type, terminated UTF-16 key, and DWORD-aligned value and child blocks.
+fn version_blob() -> Vec<u8> {
+    fn utf16(buf: &mut Vec<u8>, text: &str) {
+        for unit in text.encode_utf16().chain([0]) { push_u16(buf, unit); }
+    }
+    fn node(buf: &mut Vec<u8>, key: &str, len: u16, kind: u16, body: impl FnOnce(&mut Vec<u8>)) {
+        align4(buf);
+        let start = buf.len();
+        push_u16(buf, 0);
+        push_u16(buf, len);
+        push_u16(buf, kind);
+        utf16(buf, key);
+        align4(buf);
+        body(buf);
+        let size = u16::try_from(buf.len() - start).unwrap();
+        buf[start..start + 2].copy_from_slice(&size.to_le_bytes());
+    }
+    let version = env!("CARGO_PKG_VERSION");
+    let major: u16 = env!("CARGO_PKG_VERSION_MAJOR").parse().unwrap();
+    let minor: u16 = env!("CARGO_PKG_VERSION_MINOR").parse().unwrap();
+    let patch: u16 = env!("CARGO_PKG_VERSION_PATCH").parse().unwrap();
+    let ms = (major as u32) << 16 | minor as u32;
+    let ls = (patch as u32) << 16;
+    let mut out = Vec::new();
+    node(&mut out, "VS_VERSION_INFO", 52, 0, |b| {
+        // VS_FIXEDFILEINFO: signature, format, file/product versions, flags,
+        // NT/Win32, application, subtype and timestamp.
+        for value in [0xFEEF04BD, 0x10000, ms, ls, ms, ls, 0x3f, 0, 0x40004, 1, 0, 0, 0] {
+            push_u32(b, value);
+        }
+        node(b, "StringFileInfo", 0, 1, |b| node(b, "040904B0", 0, 1, |b| {
+            for (key, value) in [("FileVersion", version), ("ProductVersion", version),
+                                 ("ProductName", "EVE-O Next"), ("FileDescription", "EVE-O Next")] {
+                node(b, key, value.encode_utf16().count() as u16 + 1, 1, |b| utf16(b, value));
+            }
+        }));
+        node(b, "VarFileInfo", 0, 1, |b| node(b, "Translation", 4, 0, |b| {
+            push_u16(b, 0x0409);
+            push_u16(b, 1200);
+        }));
+    });
+    out
+}
+
 /// Write IMAGE_RESOURCE_DIRECTORY (16 bytes) with `num_id` ID entries.
 fn push_res_dir(buf: &mut Vec<u8>, num_id: u16) {
     push_u32(buf, 0); // Characteristics
@@ -81,33 +127,25 @@ fn build_rsrc_coff_x64(entries: &[IconEntry]) -> Vec<u8> {
         push_u16(&mut group_blob, (i + 1) as u16); // nId referencing RT_ICON ID 1..=N
     }
 
-    // Layout of `.rsrc` section:
-    // 1. Root directory (2 entries: Type 3 = RT_ICON, Type 14 = RT_GROUP_ICON)
-    // 2. Type 3 (RT_ICON) directory (N entries: IDs 1..=N)
-    // 3. Type 14 (RT_GROUP_ICON) directory (1 entry: ID 1)
-    // 4. N language directories for RT_ICON (each 1 entry: 0x0409)
-    // 5. 1 language directory for RT_GROUP_ICON (1 entry: 0x0409)
-    // 6. N IMAGE_RESOURCE_DATA_ENTRY for RT_ICON (each 16 bytes)
-    // 7. 1 IMAGE_RESOURCE_DATA_ENTRY for RT_GROUP_ICON (16 bytes)
-    // 8. Raw payload blobs (aligned to 4 bytes)
-
-    let root_off = 0usize;
-    let type_icon_off = root_off + 16 + 2 * 8; // 32
+    // Sorted resource tree: type -> ID -> language -> data entry -> payload.
+    let version = version_blob();
+    let type_icon_off = 16 + 3 * 8;
     let type_grp_off = type_icon_off + 16 + n * 8;
-    let lang_icon_base = type_grp_off + 16 + 1 * 8;
-    let lang_grp_off = lang_icon_base + n * (16 + 8);
-    let data_icon_base = lang_grp_off + (16 + 8);
-    let data_grp_off = data_icon_base + n * 16;
-    let payload_base = data_grp_off + 16;
+    let type_ver_off = type_grp_off + 24;
+    let lang_icon_base = type_ver_off + 24;
+    let data_icon_base = lang_icon_base + (n + 2) * 24;
+    let payload_base = data_icon_base + (n + 2) * 16;
 
     let mut rsrc = Vec::new();
 
     // 1. Root dir
-    push_res_dir(&mut rsrc, 2);
+    push_res_dir(&mut rsrc, 3);
     push_u32(&mut rsrc, 3); // RT_ICON
     push_u32(&mut rsrc, 0x8000_0000 | (type_icon_off as u32));
     push_u32(&mut rsrc, 14); // RT_GROUP_ICON
     push_u32(&mut rsrc, 0x8000_0000 | (type_grp_off as u32));
+    push_u32(&mut rsrc, 16); // RT_VERSION
+    push_u32(&mut rsrc, 0x8000_0000 | (type_ver_off as u32));
     assert_eq!(rsrc.len(), type_icon_off);
 
     // 2. RT_ICON dir
@@ -118,65 +156,40 @@ fn build_rsrc_coff_x64(entries: &[IconEntry]) -> Vec<u8> {
     }
     assert_eq!(rsrc.len(), type_grp_off);
 
-    // 3. RT_GROUP_ICON dir
-    push_res_dir(&mut rsrc, 1);
-    push_u32(&mut rsrc, 1); // Group Icon ID = 1
-    push_u32(&mut rsrc, 0x8000_0000 | (lang_grp_off as u32));
+    // RT_GROUP_ICON and RT_VERSION each have a single ID.
+    for i in n..n + 2 {
+        push_res_dir(&mut rsrc, 1);
+        push_u32(&mut rsrc, 1);
+        push_u32(&mut rsrc, 0x8000_0000 | ((lang_icon_base + i * 24) as u32));
+    }
     assert_eq!(rsrc.len(), lang_icon_base);
 
-    // 4. Language dirs for RT_ICON
-    for i in 0..n {
+    for i in 0..n + 2 {
         push_res_dir(&mut rsrc, 1);
         push_u32(&mut rsrc, 0x0409); // en-US
         push_u32(&mut rsrc, (data_icon_base + i * 16) as u32);
     }
-    assert_eq!(rsrc.len(), lang_grp_off);
-
-    // 5. Language dir for RT_GROUP_ICON
-    push_res_dir(&mut rsrc, 1);
-    push_u32(&mut rsrc, 0x0409);
-    push_u32(&mut rsrc, data_grp_off as u32);
     assert_eq!(rsrc.len(), data_icon_base);
 
-    // Precompute payload offsets
-    let mut cur_payload = payload_base;
-    let mut icon_payload_offs = Vec::with_capacity(n);
-    for e in entries {
-        icon_payload_offs.push(cur_payload);
-        cur_payload += e.bytes.len();
-        cur_payload = (cur_payload + 3) & !3;
-    }
-    let grp_payload_off = cur_payload;
-
     // Relocations (one IMAGE_REL_AMD64_ADDR32NB per IMAGE_RESOURCE_DATA_ENTRY.OffsetToData)
-    let mut relocs: Vec<u32> = Vec::with_capacity(n + 1);
-
-    // 6. Data entries for RT_ICON
-    for (i, e) in entries.iter().enumerate() {
+    let mut relocs: Vec<u32> = Vec::with_capacity(n + 2);
+    let blobs = entries.iter().map(|e| &e.bytes).chain([&group_blob, &version]);
+    let mut offset = payload_base;
+    for blob in blobs.clone() {
         relocs.push(rsrc.len() as u32);
-        push_u32(&mut rsrc, icon_payload_offs[i] as u32); // offset within .rsrc (relocated by ADDR32NB)
-        push_u32(&mut rsrc, e.bytes.len() as u32);
+        push_u32(&mut rsrc, offset as u32);
+        push_u32(&mut rsrc, blob.len() as u32);
         push_u32(&mut rsrc, 0); // CodePage
         push_u32(&mut rsrc, 0); // Reserved
+        offset = (offset + blob.len() + 3) & !3;
     }
-    assert_eq!(rsrc.len(), data_grp_off);
-
-    // 7. Data entry for RT_GROUP_ICON
-    relocs.push(rsrc.len() as u32);
-    push_u32(&mut rsrc, grp_payload_off as u32);
-    push_u32(&mut rsrc, group_blob.len() as u32);
-    push_u32(&mut rsrc, 0);
-    push_u32(&mut rsrc, 0);
     assert_eq!(rsrc.len(), payload_base);
 
-    // 8. Payloads
-    for e in entries {
-        rsrc.extend_from_slice(&e.bytes);
+    for blob in blobs {
+        rsrc.extend_from_slice(blob);
         align4(&mut rsrc);
     }
-    assert_eq!(rsrc.len(), grp_payload_off);
-    rsrc.extend_from_slice(&group_blob);
-    align4(&mut rsrc);
+    assert_eq!(rsrc.len(), offset);
 
     // Assemble COFF x86_64 object file:
     // [20B File Header][40B Section Header][rsrc data][10B * relocs][18B 1 symbol][4B string table]

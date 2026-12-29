@@ -1163,21 +1163,20 @@ input[type="range"]::-webkit-slider-thumb {
   height: 100%;
   pointer-events: none;
 }
-.preview-title-overlay {
+.preview-text-group {
   position: absolute;
   z-index: 4;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
   white-space: nowrap;
   pointer-events: none;
-  line-height: 1.15;
+  line-height: 1.2;
 }
-.preview-combat-overlay {
-  position: absolute;
-  z-index: 4;
-  pointer-events: none;
-  font-family: var(--font-mono);
-  font-size: 10.5px;
-  line-height: 1.3;
-  text-shadow: 0 1px 3px #000;
+.preview-text-group > div {
+  paint-order: stroke fill;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .preview-skip-layer {
   position: absolute;
@@ -1766,7 +1765,7 @@ table.data-table tr:hover td { background: var(--bg-hover); }
       added: '已添加',
       // Previews Studio
       previewsTitle: '预览与标题工作室',
-      previewsDesc: '可视化实时微调缩略图尺寸、缩放锚点、标题字体描边与高亮样式',
+      previewsDesc: '调整缩略图大小、高亮和缩放，分别设置标题、星系与战斗数据的位置和字体。',
       livePreviewTitle: '实时缩略图与标题预览画布',
       stageActive: '活跃边框',
       stageSkipped: '跳过标记',
@@ -1791,7 +1790,12 @@ table.data-table tr:hover td { background: var(--bg-hover); }
       lblZoomAnchor: '放大锚点 (九宫格)',
       secTitleStyle: '标题文字与描边',
       lblFontName: '字体名称',
-      lblFontSize: '字号 (px)',
+      lblFontSize: '字号 (pt)',
+      fontHint: '从列表选择，或输入已安装的字体名称。',
+      hudText: '星系与战斗文字（全局）',
+      systemPos: '星系位置',
+      followHud: '跟随 HUD',
+      hudDisabled: '请在「战斗增强」中开启日志跟踪以显示星系和战斗数据。',
       lblTitleBold: '粗体',
       lblTitleColor: '文字颜色',
       lblOutlineColor: '描边颜色',
@@ -2102,7 +2106,7 @@ table.data-table tr:hover td { background: var(--bg-hover); }
       windowsUnit: '{n} win',
       added: 'Added',
       previewsTitle: 'Previews Studio',
-      previewsDesc: 'Tune thumbnail geometry, hover zoom, title typography, outlines, and highlight borders live',
+      previewsDesc: 'Adjust size, zoom and highlights. Position the title, solar system and combat readouts independently.',
       livePreviewTitle: 'Interactive Live Title & Border Preview',
       stageActive: 'Active Border',
       stageSkipped: 'Skip Marker',
@@ -2127,7 +2131,12 @@ table.data-table tr:hover td { background: var(--bg-hover); }
       lblZoomAnchor: 'Zoom Anchor (9-Point)',
       secTitleStyle: 'Title Typography & Outline',
       lblFontName: 'Font Family',
-      lblFontSize: 'Font Size (px)',
+      lblFontSize: 'Font Size (pt)',
+      fontHint: 'Choose a preset or type an installed font name.',
+      hudText: 'Solar System & Combat Text (Global)',
+      systemPos: 'Solar System Position',
+      followHud: 'Follow HUD',
+      hudDisabled: 'Enable log tracking in Combat Augments to show the solar system and combat data.',
       lblTitleBold: 'Bold',
       lblTitleColor: 'Text Color',
       lblOutlineColor: 'Outline Color',
@@ -2365,8 +2374,8 @@ table.data-table tr:hover td { background: var(--bg-hover); }
   ];
 
   const COMMON_FONTS = [
-    'Microsoft YaHei UI', 'Segoe UI', 'Cascadia Code', 'Consolas',
-    'Arial', 'SimHei', 'PingFang SC', 'Tahoma', 'Verdana'
+    'Segoe UI', 'Segoe UI Semibold', 'Bahnschrift', 'Cascadia Mono', 'Consolas',
+    'Arial', 'Tahoma', 'Verdana', 'Microsoft YaHei UI', 'Microsoft YaHei', 'SimHei'
   ];
 
   const ACCENT_SWATCHES = [
@@ -2592,12 +2601,12 @@ table.data-table tr:hover td { background: var(--bg-hover); }
       highlightActive: true,
       highlightColor: '#38BDF8',
       highlightThickness: 3,
-      titleFontName: 'Microsoft YaHei UI',
+      titleFontName: 'Segoe UI',
       titleFontSize: 13,
       titleBold: true,
       titleColor: '#E2F1FF',
       titleOutlineColor: '#05070B',
-      titleOutlineWidth: 2,
+      titleOutlineWidth: 1,
       titleOffsetX: 8,
       titleOffsetY: 6,
       titlePosition: 'top-left',
@@ -2657,7 +2666,7 @@ table.data-table tr:hover td { background: var(--bg-hover); }
       snapshot: {
         runtime: {
           engine: 'rust',
-          version: '1.0.6',
+          version: '1.0.7',
           pid: 18420,
           workingSetMb: 16.8,
           robinDllPresent: true,
@@ -2695,6 +2704,9 @@ table.data-table tr:hover td { background: var(--bg-hover); }
             repairColor: '#63B3FF',
             systemColor: '#C084FC',
             overlayPosition: 'bottom-left',
+            systemPosition: '',
+            fontName: 'Segoe UI',
+            outlineWidth: 1,
             fontSize: 13,
             simulating: false
           }
@@ -3389,7 +3401,7 @@ table.data-table tr:hover td { background: var(--bg-hover); }
         `).join('')}
       </nav>
       <div class="rail-footer">
-        <span class="rail-footer-text mono" style="font-size:10.5px;color:var(--text-muted);padding-left:6px;" title="Author: black meow cat">v${esc(s?.runtime?.version || '1.0.6')} · black meow cat</span>
+        <span class="rail-footer-text mono" style="font-size:10.5px;color:var(--text-muted);padding-left:6px;" title="Author: black meow cat">v${esc(s?.runtime?.version || '1.0.7')} · black meow cat</span>
         <button class="btn xs icon-only" id="collapseRailBtn" type="button" title="${esc(STORE.railCollapsed ? t('expandRail') : t('collapseRail'))}">
           ${icon('panelLeft', 14)}
         </button>
@@ -3879,17 +3891,105 @@ table.data-table tr:hover td { background: var(--bg-hover); }
      ========================================================================== */
   function renderAnchorGrid(idAttr, currentVal) {
     const norm = normalizeAnchor(currentVal);
+    const names = getLang() === 'zh-CN' ? ['左上', '上方居中', '右上', '左侧居中', '居中', '右侧居中', '左下', '下方居中', '右下'] : ANCHORS;
     return `
       <div class="anchor-grid" data-anchor-group="${idAttr}">
-        ${ANCHORS.map(a => `
-          <button type="button" class="anchor-cell ${norm === a ? 'active' : ''}" data-anchor="${a}" title="${a}"></button>
+        ${ANCHORS.map((a, i) => `
+          <button type="button" class="anchor-cell ${norm === a ? 'active' : ''}" data-anchor="${a}" title="${names[i]}" aria-pressed="${norm === a}"></button>
         `).join('')}
       </div>
     `;
   }
 
+  function markAnchor(group, anchor) {
+    group.querySelectorAll('[data-anchor]').forEach(btn => {
+      const selected = btn.dataset.anchor === normalizeAnchor(anchor);
+      btn.classList.toggle('active', selected);
+      btn.setAttribute('aria-pressed', String(selected));
+    });
+  }
+
+  function renderHudText(c) {
+    const pos = c.overlayPosition || 'bottom-left';
+    return `
+      <datalist id="fontOptions">${COMMON_FONTS.map(f => `<option value="${esc(f)}">`).join('')}</datalist>
+      <div class="row-between" style="align-items:flex-start;gap:14px;" data-hud-text>
+        <div class="stack-10" style="flex:1;min-width:175px;">
+          <label class="field">
+            <span class="field-label">${esc(t('lblFontName'))}</span>
+            <input class="input sm" list="fontOptions" data-hud-field="fontName" maxlength="31" value="${esc(c.fontName || 'Segoe UI')}" />
+            <span class="field-hint">${esc(t('fontHint'))}</span>
+          </label>
+          <div class="grid-2" style="gap:8px;">
+            <label class="field">
+              <span class="field-label">${esc(t('lblOverlayFont'))}</span>
+              <input class="input sm mono" type="number" min="9" max="28" data-hud-field="fontSize" value="${c.fontSize ?? 13}" />
+            </label>
+            <label class="field">
+              <span class="field-label">${esc(t('lblOutlineWidth'))} (px)</span>
+              <input class="input sm mono" type="number" min="0" max="3" data-hud-field="outlineWidth" value="${c.outlineWidth ?? 1}" />
+            </label>
+          </div>
+        </div>
+        <div class="field">
+          <span class="field-label">${esc(t('lblOverlayPos'))}</span>
+          ${renderAnchorGrid('overlayPosition', pos)}
+        </div>
+        <div class="field">
+          <span class="field-label">${esc(t('systemPos'))}</span>
+          ${renderAnchorGrid('systemPosition', c.systemPosition || pos)}
+          <label class="row" style="gap:5px;font-size:12px;cursor:pointer;">
+            <input type="checkbox" data-follow-hud ${c.systemPosition ? '' : 'checked'} />${esc(t('followHud'))}
+          </label>
+        </div>
+      </div>`;
+  }
+
+  function patchCombat(sub) {
+    Object.assign(STORE.state.global.combat, sub);
+    sendCmd('updateGlobal', { patch: { combat: sub } });
+  }
+
+  function bindHudText(root) {
+    const panel = root.querySelector('[data-hud-text]');
+    const follow = panel.querySelector('[data-follow-hud]');
+    const system = panel.querySelector('[data-anchor-group="systemPosition"]');
+    const change = patch => {
+      patchCombat(patch);
+      const c = STORE.state.global.combat;
+      follow.checked = !c.systemPosition;
+      markAnchor(system, c.systemPosition || c.overlayPosition || 'bottom-left');
+      updatePreviewCanvas();
+    };
+    follow.onchange = () => change({ systemPosition: follow.checked ? '' : STORE.state.global.combat.overlayPosition || 'bottom-left' });
+    panel.querySelectorAll('[data-anchor-group]').forEach(group => {
+      group.querySelectorAll('[data-anchor]').forEach(btn => {
+        btn.onclick = () => {
+          markAnchor(group, btn.dataset.anchor);
+          change({ [group.dataset.anchorGroup]: btn.dataset.anchor });
+        };
+      });
+    });
+    panel.querySelectorAll('[data-hud-field]').forEach(inp => {
+      const key = inp.dataset.hudField;
+      const value = () => inp.type === 'number'
+        ? clamp(Math.round(Number(inp.value)), Number(inp.min), Number(inp.max))
+        : inp.value.trim() || 'Segoe UI';
+      inp.oninput = () => {
+        STORE.state.global.combat[key] = value();
+        updatePreviewCanvas();
+      };
+      inp.onchange = () => {
+        const next = value();
+        inp.value = next;
+        change({ [key]: next });
+      };
+    });
+  }
+
   function renderPreviews(root) {
     const pr = STORE.state.profile || {};
+    const combat = STORE.state.global.combat || {};
     const st = STORE.previewStage;
 
     root.innerHTML = `
@@ -3989,8 +4089,8 @@ table.data-table tr:hover td { background: var(--bg-hover); }
               <div class="grid-2" style="flex:1;gap:10px;">
                 <div class="field">
                   <label class="field-label">${esc(t('lblFontName'))}</label>
-                  <input class="input sm" list="fontOptions" data-pr-str="titleFontName" value="${esc(pr.titleFontName || 'Microsoft YaHei UI')}" />
-                  <datalist id="fontOptions">${COMMON_FONTS.map(f => `<option value="${esc(f)}">`).join('')}</datalist>
+                  <input class="input sm" list="fontOptions" maxlength="31" data-pr-str="titleFontName" value="${esc(pr.titleFontName || 'Segoe UI')}" />
+                  <span class="field-hint">${esc(t('fontHint'))}</span>
                 </div>
                 <div class="field">
                   <label class="field-label">${esc(t('lblFontSize'))}</label>
@@ -4011,8 +4111,8 @@ table.data-table tr:hover td { background: var(--bg-hover); }
                   <div class="row"><input type="color" data-pr-color="titleOutlineColor" value="${esc(pr.titleOutlineColor || '#05070B')}" /><span class="mono" style="font-size:11px;">${esc(pr.titleOutlineColor || '#05070B')}</span></div>
                 </div>
                 <div class="field">
-                  <label class="field-label">${esc(t('lblOutlineWidth'))} <span class="mono" id="valOutlineW">${pr.titleOutlineWidth ?? 2}px</span></label>
-                  <input type="range" min="0" max="6" step="1" data-pr-range="titleOutlineWidth" value="${pr.titleOutlineWidth ?? 2}" />
+                  <label class="field-label">${esc(t('lblOutlineWidth'))} <span class="mono" id="valOutlineW">${pr.titleOutlineWidth ?? 1}px</span></label>
+                  <input type="range" min="0" max="6" step="1" data-pr-range="titleOutlineWidth" value="${pr.titleOutlineWidth ?? 1}" />
                 </div>
                 <div class="field">
                   <label class="field-label">${esc(t('lblOffsetX'))} / Y</label>
@@ -4027,6 +4127,12 @@ table.data-table tr:hover td { background: var(--bg-hover); }
                 ${renderAnchorGrid('titlePosition', pr.titlePosition || 'top-left')}
               </div>
             </div>
+          </div>
+
+          <div class="card">
+            <div class="card-header"><h2 class="card-title">${icon('combat', 15)} ${esc(t('hudText'))}</h2></div>
+            ${renderHudText(combat)}
+            ${!combat.enabled && !combat.simulating ? `<p class="field-hint">${esc(t('hudDisabled'))}</p>` : ''}
           </div>
 
           <!-- Highlight & Skip -->
@@ -4100,8 +4206,7 @@ table.data-table tr:hover td { background: var(--bg-hover); }
                     <circle cx="160" cy="154" r="14" fill="none" stroke="rgba(56,189,248,0.45)" stroke-width="2" stroke-dasharray="28 16"/>
                     <circle cx="160" cy="154" r="9" fill="none" stroke="rgba(52,211,153,0.55)" stroke-width="1.6" stroke-dasharray="22 10"/>
                   </svg>
-                  <div class="preview-title-overlay" id="previewTitleOverlay">EVE - black meow cat</div>
-                  <div class="preview-combat-overlay" id="previewCombatOverlay"></div>
+                  <div id="previewText"></div>
                   <div class="preview-skip-layer" id="previewSkipLayer"></div>
                   <div class="preview-flash-layer" id="previewFlashLayer"></div>
                 </div>
@@ -4149,7 +4254,10 @@ table.data-table tr:hover td { background: var(--bg-hover); }
       inp.onchange = () => commitPatch({ [inp.dataset.prBool]: inp.checked });
     });
     root.querySelectorAll('[data-pr-str]').forEach(inp => {
-      inp.onchange = () => commitPatch({ [inp.dataset.prStr]: inp.value });
+      inp.onchange = () => {
+        if (inp.dataset.prStr === 'titleFontName') inp.value = inp.value.trim() || 'Segoe UI';
+        commitPatch({ [inp.dataset.prStr]: inp.value });
+      };
       if (inp.tagName === 'INPUT') {
         inp.oninput = () => { STORE.state.profile[inp.dataset.prStr] = inp.value; updatePreviewCanvas(); };
       }
@@ -4163,12 +4271,12 @@ table.data-table tr:hover td { background: var(--bg-hover); }
       };
       inp.onchange = () => commitPatch({ [inp.dataset.prColor]: inp.value.toUpperCase() });
     });
-    root.querySelectorAll('[data-anchor-group]').forEach(grp => {
+    bindHudText(root);
+    root.querySelectorAll('[data-anchor-group="titlePosition"], [data-anchor-group="hoverZoomAnchor"]').forEach(grp => {
       const key = grp.dataset.anchorGroup;
       grp.querySelectorAll('[data-anchor]').forEach(btn => {
         btn.onclick = () => {
-          grp.querySelectorAll('.anchor-cell').forEach(c => c.classList.remove('active'));
-          btn.classList.add('active');
+          markAnchor(grp, btn.dataset.anchor);
           commitPatch({ [key]: btn.dataset.anchor });
         };
       });
@@ -4197,22 +4305,54 @@ table.data-table tr:hover td { background: var(--bg-hover); }
     `;
   }
 
-  function anchorStyles(anchor, ox, oy) {
-    const a = normalizeAnchor(anchor);
-    const [v, h] = a === 'center' ? ['middle', 'center'] : a.split('-');
-    let css = '';
-    if (v === 'top') css += `top:${oy}px;`;
-    else if (v === 'bottom') css += `bottom:${oy}px;`;
-    else css += `top:50%;`;
-
-    if (h === 'left') css += `left:${ox}px;`;
-    else if (h === 'right') css += `right:${ox}px;`;
-    else css += `left:50%;`;
-
-    const tx = h === 'center' ? '-50%' : '0';
-    const ty = v === 'middle' ? '-50%' : '0';
-    if (tx !== '0' || ty !== '0') css += `transform:translate(${tx},${ty});`;
-    return css;
+  function previewText(pr, c, scale, height) {
+    const layer = document.getElementById('previewText');
+    layer.replaceChildren();
+    const groups = new Map();
+    function add(anchor, text, color, title = false) {
+      const pos = normalizeAnchor(anchor);
+      if (!groups.has(pos)) {
+        const group = document.createElement('div');
+        const y = (title ? clamp(pr.titleOffsetY ?? 6, 0, 80) : 6) * scale;
+        group.className = 'preview-text-group';
+        group.style.textAlign = pos.endsWith('left') ? 'left' : pos.endsWith('right') ? 'right' : 'center';
+        groups.set(pos, { group, y, available: height });
+        layer.append(group);
+      }
+      const block = groups.get(pos);
+      const size = Math.round(title ? clamp(pr.titleFontSize ?? 13, 8, 42) * 4 / 3 : clamp(c.fontSize ?? 13, 9, 28) * 1.25);
+      const lineHeight = Math.ceil(size * 1.2) * scale;
+      if (block.group.childElementCount && lineHeight > block.available) return;
+      const font = (title ? pr.titleFontName : c.fontName) || 'Segoe UI';
+      const outline = (title ? clamp(pr.titleOutlineWidth ?? 1, 0, 6) : clamp(c.outlineWidth ?? 1, 0, 3)) * scale;
+      const gap = Math.max(0, outline - scale) * 2;
+      const x = pos.endsWith('center') ? outline : (title ? clamp(pr.titleOffsetX ?? 8, 0, 80) : 8) * scale;
+      block.available -= lineHeight + gap;
+      const inset = pos.startsWith('top') || pos.startsWith('bottom') ? block.y : block.available / 2;
+      block.group.style[pos.startsWith('bottom') ? 'bottom' : 'top'] = `${clamp(inset, 0, Math.max(0, block.available))}px`;
+      const row = document.createElement('div');
+      row.textContent = text;
+      row.style.fontFamily = `"${CSS.escape(font)}", "Segoe UI", "Microsoft YaHei UI", sans-serif`;
+      row.style.fontSize = `${size * scale}px`;
+      row.style.fontWeight = title && !pr.titleBold ? '400' : '700';
+      row.style.lineHeight = `${lineHeight}px`;
+      row.style.color = color;
+      row.style.webkitTextStroke = `${2 * outline}px ${title ? pr.titleOutlineColor || '#05070B' : '#04060A'}`;
+      row.style.padding = `${outline}px`;
+      row.style.margin = `${-outline}px ${x - outline}px ${gap - outline}px`;
+      block.group.append(row);
+    }
+    if (pr.showTitles) {
+      const flash = STORE.previewStage.flash && c.flashTarget !== 'thumbnail';
+      add(pr.titlePosition, 'EVE - black meow cat', flash ? c.flashColor || '#FF5B5B' : pr.titleColor || '#E2F1FF', true);
+    }
+    if (!c.enabled && !c.simulating) return;
+    const pos = c.overlayPosition || 'bottom-left';
+    if (c.showSolarSystem) add(c.systemPosition || pos, 'Jita', c.systemColor || '#C084FC');
+    if (c.showIncoming) add(pos, 'IN 148/s', c.incomingColor || '#FF7A70');
+    if (c.showOutgoing) add(pos, 'OUT 942/s', c.outgoingColor || '#63E6BE');
+    if (c.showRepairs) add(pos, 'REP +64/s', c.repairColor || '#63B3FF');
+    if (c.showDamageEvents) add(pos, '-412 Sansha', c.incomingColor || '#FF7A70');
   }
 
   function updatePreviewCanvas() {
@@ -4220,11 +4360,9 @@ table.data-table tr:hover td { background: var(--bg-hover); }
     const combat = STORE.state?.global?.combat || {};
     const shell = document.getElementById('previewThumbShell');
     const vp = document.getElementById('previewViewport');
-    const titleEl = document.getElementById('previewTitleOverlay');
     const frameEl = document.getElementById('previewWinFrame');
     const skipEl = document.getElementById('previewSkipLayer');
     const flashEl = document.getElementById('previewFlashLayer');
-    const combatEl = document.getElementById('previewCombatOverlay');
     const dimBadge = document.getElementById('previewDimBadge');
     if (!pr || !shell || !vp) return;
 
@@ -4263,42 +4401,7 @@ table.data-table tr:hover td { background: var(--bg-hover); }
       shell.style.transform = 'scale(1)';
     }
 
-    // Title overlay
-    if (!pr.showTitles) {
-      titleEl.style.display = 'none';
-    } else {
-      titleEl.style.display = 'block';
-      const ow = clamp(Number(pr.titleOutlineWidth ?? 2), 0, 6);
-      const oc = pr.titleOutlineColor || '#05070B';
-      const shadows = ow > 0
-        ? [
-            `-${ow}px -${ow}px 0 ${oc}`, `${ow}px -${ow}px 0 ${oc}`,
-            `-${ow}px ${ow}px 0 ${oc}`, `${ow}px ${ow}px 0 ${oc}`,
-            `0 ${ow}px 0 ${oc}`, `0 -${ow}px 0 ${oc}`,
-            `${ow}px 0 0 ${oc}`, `-${ow}px 0 0 ${oc}`
-          ].join(',')
-        : 'none';
-      const posCss = anchorStyles(pr.titlePosition || 'top-left', pr.titleOffsetX ?? 8, pr.titleOffsetY ?? 6);
-      titleEl.setAttribute('style', `
-        ${posCss}
-        font-family: "${esc(pr.titleFontName || 'Microsoft YaHei UI')}", sans-serif;
-        font-size: ${clamp(Number(pr.titleFontSize || 13), 8, 42)}px;
-        font-weight: ${pr.titleBold ? 700 : 400};
-        color: ${STORE.previewStage.flash && combat.flashTarget !== 'thumbnail' ? (combat.flashColor || '#FF5B5B') : (pr.titleColor || '#E2F1FF')};
-        text-shadow: ${shadows};
-      `);
-    }
-
-    // Mini Combat HUD sample
-    const cPosCss = anchorStyles(combat.overlayPosition || 'bottom-left', 8, 6);
-    combatEl.setAttribute('style', cPosCss);
-    combatEl.innerHTML = combat.enabled ? `
-      ${combat.showSolarSystem ? `<div style="color:${esc(combat.systemColor || '#C084FC')}">Jita</div>` : ''}
-      <div>
-        ${combat.showIncoming ? `<span style="color:${esc(combat.incomingColor || '#FF7A70')}">IN 148</span> ` : ''}
-        ${combat.showOutgoing ? `<span style="color:${esc(combat.outgoingColor || '#63E6BE')}">OUT 942</span>` : ''}
-      </div>
-    ` : '';
+    previewText(pr, combat, scale, vp.clientHeight);
 
     // Skip indicator
     skipEl.innerHTML = '';
@@ -5392,10 +5495,6 @@ table.data-table tr:hover td { background: var(--bg-hover); }
               ${renderCbSwitch('showRepairs', t('optShowRep'), c.showRepairs)}
               ${renderCbSwitch('showSolarSystem', t('optShowSys'), c.showSolarSystem)}
               ${renderCbSwitch('showDamageEvents', t('optShowEvents'), c.showDamageEvents)}
-              <div class="toggle-row" style="padding:7px 10px;">
-                <span class="toggle-title">${esc(t('lblOverlayFont'))}</span>
-                <input class="input sm num" style="width:62px;" type="number" min="9" max="28" data-cb-num="fontSize" value="${c.fontSize ?? 13}" />
-              </div>
             </div>
             <div class="grid-4" style="gap:8px;">
               <div class="field"><label class="field-label">${esc(t('lblInColor'))}</label><input type="color" data-cb-color="incomingColor" value="${esc(c.incomingColor || '#FF7A70')}" /></div>
@@ -5404,11 +5503,8 @@ table.data-table tr:hover td { background: var(--bg-hover); }
               <div class="field"><label class="field-label">${esc(t('lblSysColor'))}</label><input type="color" data-cb-color="systemColor" value="${esc(c.systemColor || '#C084FC')}" /></div>
             </div>
           </div>
-          <div class="field">
-            <label class="field-label">${esc(t('lblOverlayPos'))}</label>
-            ${renderAnchorGrid('overlayPosition', c.overlayPosition || 'bottom-left')}
-          </div>
         </div>
+        <div style="margin-top:14px;">${renderHudText(c)}</div>
       </div>
 
       <!-- LIVE COMBAT FEED TABLE -->
@@ -5435,11 +5531,7 @@ table.data-table tr:hover td { background: var(--bg-hover); }
 
     patchCombatFeedOnly();
 
-    const patchCombat = (sub) => {
-      const next = { ...(STORE.state.global.combat || {}), ...sub };
-      STORE.state.global.combat = next;
-      sendCmd('updateGlobal', { patch: { combat: next } });
-    };
+    bindHudText(root);
 
     document.getElementById('btnCombatSim').onclick = () => sendCmd('combatSimulate', { enabled: !STORE.state.global?.combat?.simulating });
     document.getElementById('btnCombatReset').onclick = () => sendCmd('combatReset', {});
@@ -5469,13 +5561,6 @@ table.data-table tr:hover td { background: var(--bg-hover); }
         const [k, v] = btn.dataset.cbSeg.split(':');
         patchCombat({ [k]: v });
         renderWorkspace(false);
-      };
-    });
-    root.querySelectorAll('[data-anchor-group="overlayPosition"] [data-anchor]').forEach(btn => {
-      btn.onclick = () => {
-        root.querySelectorAll('[data-anchor-group="overlayPosition"] .anchor-cell').forEach(x => x.classList.remove('active'));
-        btn.classList.add('active');
-        patchCombat({ overlayPosition: btn.dataset.anchor });
       };
     });
     root.querySelectorAll('[data-cf-dir]').forEach(btn => {
@@ -5746,7 +5831,7 @@ table.data-table tr:hover td { background: var(--bg-hover); }
           </div>
           <div class="inset-box" style="padding:10px 12px;">
             <div style="font-size:11px;color:var(--text-muted);">${esc(t('aboutVersionLabel'))}</div>
-            <div class="mono" style="font-weight:700;font-size:13.5px;margin-top:3px;">v${esc(s?.runtime?.version || '1.0.6')}</div>
+            <div class="mono" style="font-weight:700;font-size:13.5px;margin-top:3px;">v${esc(s?.runtime?.version || '1.0.7')}</div>
           </div>
           <div class="inset-box" style="padding:10px 12px;">
             <div style="font-size:11px;color:var(--text-muted);">${esc(t('aboutLicenseLabel'))}</div>
