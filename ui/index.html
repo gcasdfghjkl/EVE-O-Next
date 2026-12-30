@@ -2643,7 +2643,7 @@ table.data-table tr:hover td { background: var(--bg-hover); }
       snapshot: {
         runtime: {
           engine: 'rust',
-          version: '1.1.1',
+          version: '1.1.2',
           pid: 18420,
           workingSetMb: 16.8,
           robinDllPresent: true,
@@ -2697,6 +2697,7 @@ table.data-table tr:hover td { background: var(--bg-hover); }
         clients: [
           {
             hwnd: 0x10A4C0, pid: 8108, title: 'EVE - black meow cat', characterName: 'black meow cat',
+            gameSize: { width: 2560, height: 1440 },
             processName: 'exefile', isEve: true, isLogin: false, accountId: 21149801,
             active: true, thumbnailHidden: false, skipped: false, priority: true, robinHooked: true,
             regionId: 'reg-1', x: 1860, y: 140, width: 256, height: 144, portraitDataUrl: '',
@@ -2704,6 +2705,7 @@ table.data-table tr:hover td { background: var(--bg-hover); }
           },
           {
             hwnd: 0x10B920, pid: 9424, title: 'EVE - Wingman Alpha', characterName: 'Wingman Alpha',
+            gameSize: { width: 1920, height: 1200 },
             processName: 'exefile', isEve: true, isLogin: false, accountId: 21149802,
             active: false, thumbnailHidden: false, skipped: false, priority: false, robinHooked: true,
             regionId: 'reg-1', x: 2130, y: 140, width: 256, height: 144, portraitDataUrl: '',
@@ -2711,6 +2713,7 @@ table.data-table tr:hover td { background: var(--bg-hover); }
           },
           {
             hwnd: 0x10D110, pid: 11204, title: 'EVE - Nova Logistics', characterName: 'Nova Logistics',
+            gameSize: { width: 3440, height: 1440 },
             processName: 'exefile', isEve: true, isLogin: false, accountId: 21149803,
             active: false, thumbnailHidden: false, skipped: true, priority: false, robinHooked: true,
             regionId: 'reg-2', x: 2680, y: 200, width: 256, height: 144, portraitDataUrl: '',
@@ -3169,7 +3172,7 @@ table.data-table tr:hover td { background: var(--bg-hover); }
     const data = [s.profile,s.global];
     if (page === 'external') data.push(s.runningApps);
     if (page === 'fleet') data.push(s.canUndoLayout);
-    if (page === 'regions') data.push(s.monitors,s.canUndoLayout,(s.clients || []).map(c => [c.title,c.characterName,c.isEve]));
+    if (page === 'regions') data.push(s.monitors,s.canUndoLayout,(s.clients || []).map(c => [c.title,c.characterName,c.isEve,c.thumbnailHidden,c.gameSize]));
     if (['regions','deck'].includes(page)) data.push(s.editingRegionsOnScreen);
     if (['deck','fleet','hotkeys','labels','previews'].includes(page)) {
       data.push((s.clients || []).map(c => [c.hwnd,c.title,c.characterName,c.isEve,c.isLogin,c.active,c.skipped,c.priority,c.thumbnailHidden,c.solarSystem,c.robinHooked,c.portraitDataUrl?.length,
@@ -3364,7 +3367,7 @@ table.data-table tr:hover td { background: var(--bg-hover); }
     renderNavigation();
     const status = document.getElementById('status');
     status.innerHTML = `
-      <button data-ws="about" title="${tr('关于 EVE-O Next','About EVE-O Next')}"><i class="dot"></i>v${esc(s.runtime?.version || '1.1.1')}</button>
+      <button data-ws="about" title="${tr('关于 EVE-O Next','About EVE-O Next')}"><i class="dot"></i>v${esc(s.runtime?.version || '1.1.2')}</button>
       ${!HAS_WEBVIEW ? `<span class="badge demo-badge">${esc(t('demoMode'))}</span>` : ''}
       <span class="stat" id="tbRam"></span><button class="stat" id="tbRobin" data-ws="performance"></button>
       <span class="stat elapsed" id="tbUptime"></span>
@@ -4441,6 +4444,35 @@ table.data-table tr:hover td { background: var(--bg-hover); }
     }
   }
 
+  // A common column width keeps the order and drop targets stable even when
+  // the games have different aspect ratios. The tallest tile sets row pitch.
+  function dockFit(r, pr, clients, monitor) {
+    const enabled = r.clients.filter(name => !pr.disabledThumbnails?.includes(name));
+    const online = enabled.map(name => clients.find(c => c.title === name)).filter(c => c && !c.thumbnailHidden);
+    const ratios = online.filter(c => c.isEve && !c.isLogin && c.gameSize?.width > 0 && c.gameSize.height > 0)
+      .map(c => c.gameSize.width / c.gameSize.height);
+    const n = online.length || enabled.length || 1;
+    const base = Math.max(64, pr.thumbnailWidth || 256);
+    const ratio = ratios.length ? Math.min(...ratios) : base / Math.max(48, pr.thumbnailHeight || 144);
+    const wanted = Math.max(base, Math.ceil(48 * Math.max(ratio, ...ratios)));
+    const preferred = Math.ceil(Math.sqrt(n));
+    let best;
+    for (let cols = 1; cols <= n; cols++) {
+      const rows = Math.ceil(n / cols);
+      const maxW = Math.floor((monitor.width + 4) / cols) - 4;
+      const maxH = Math.floor((monitor.height + 4) / rows) - 4;
+      // The rounded height must still fit the monitor.
+      const w = Math.min(wanted, maxW, Math.ceil((maxH + .5) * ratio) - 1);
+      if (w < 64 || maxH < 48) continue;
+      const distance = Math.abs(cols - preferred);
+      if (!best || w > best.w || (w === best.w && distance < best.distance)) best = {cols, rows, w, distance};
+    }
+    const {cols, rows, w} = best || {cols:preferred, rows:Math.ceil(n/preferred), w:64};
+    const h = Math.max(48, Math.round(w / ratio));
+    const sizes = [...new Set((ratios.length ? ratios : [ratio]).map(a => `${w}×${Math.max(48,Math.round(w/a))}`))];
+    return { width:(w+4)*cols-4, height:(h+4)*rows-4, sizes, measured:ratios.length };
+  }
+
   function renderRegions(root) {
     const s = STORE.state, pr = s.profile, regions = pr.regions || [];
     const sel = regions.find(r => r.id === STORE.selectedRegionId);
@@ -4448,6 +4480,9 @@ table.data-table tr:hover td { background: var(--bg-hover); }
     const primary = monitors.find(m => m.primary) || monitors[0] || {x:0,y:0,width:1920,height:1080};
     const clients = s.clients || [];
     const titles = [...new Set([...(sel?.clients || []),...byPreset(clients.map(c=>c.title),dockOrder(pr,sel))])];
+    const measure = r => dockFit(r, pr, STORE.state.clients || [], monitors.find(m =>
+      r.x >= m.x && r.x < m.x+m.width && r.y >= m.y && r.y < m.y+m.height) || primary);
+    const preview = sel && measure(sel);
     const online = byPreset(clients.filter(c => c.isEve).map(c => c.title),dockOrder(pr));
     const groups = (pr.cycleGroups || []).filter(g => g.clients?.length);
     const editing = s.editingRegionsOnScreen;
@@ -4479,7 +4514,8 @@ table.data-table tr:hover td { background: var(--bg-hover); }
           <div class="row-between"><h2 class="card-title">${tr('停靠组','Dock')}</h2><button class="btn xs danger-ghost" id="btnDeleteRegion">${icon('trash',13)}${tr('解散','Dissolve')}</button></div>
           <input class="input" id="regName" aria-label="${esc(t('lblRegionName'))}" value="${esc(sel.name)}">
           <div class="grid-4">${field('X','x','X')}${field('Y','y','Y')}${field('W','width',tr('宽度','Width'))}${field('H','height',tr('高度','Height'))}</div>
-          <div class="row"><button class="btn sm" id="btnCenterReg">${tr('移到主屏中央','Center on primary')}</button><button class="btn sm" id="btnMatchThumbReg">${tr('按缩略图尺寸排列','Fit to thumbnails')}</button></div>
+          <div class="row"><button class="btn sm" id="btnCenterReg">${tr('移到主屏中央','Center on primary')}</button><button class="btn sm" id="btnMatchThumbReg">${tr('按游戏比例排列','Fit to game aspect')}</button></div>
+          <small id="dockFitPreview">${preview.measured ? tr('排列预览（按组内游戏比例）','Preview by game aspect') : tr('暂无游戏尺寸，使用默认缩略图','No game size available · default thumbnails')} · ${preview.sizes.join(' / ')} px</small>
           <div class="row-between"><strong>${tr('组内顺序','Dock order')} · ${sel.clients.length}</strong><button class="text-link" id="clearDock" ${!sel.clients.length ? 'disabled':''}>${tr('清空选择','Clear')}</button></div>
           <small>${tr('拖动或点箭头调序，同步关联的轮换顺序。','Drag or use arrows. Linked cycle order stays in sync.')}</small>
           <div class="dock-members">${titles.map((title,i) => {
@@ -4507,12 +4543,8 @@ table.data-table tr:hover td { background: var(--bg-hover); }
       r.y = primary.y + Math.max(0, Math.round((primary.height - r.height)/2));
     };
     function fit(r) {
-      const n = Math.max(1,r.clients.length);
-      const tw = pr.thumbnailWidth || 256, th = pr.thumbnailHeight || 144;
-      const cols = Math.min(Math.ceil(Math.sqrt(n)), Math.max(1,Math.floor((primary.width+4)/(tw+4))));
-      const rows = Math.ceil(n / cols);
-      r.width = Math.min(primary.width,(tw+4)*cols-4);
-      r.height = Math.min(primary.height,(th+4)*rows-4);
+      const {width,height} = measure(r);
+      Object.assign(r,{width,height,fitClientAspect:true});
     }
     function create(names, group) {
       const existing = names.length && regions.find(r=>r.clients.length===names.length && names.every(n=>r.clients.includes(n)));
@@ -4569,6 +4601,7 @@ table.data-table tr:hover td { background: var(--bg-hover); }
       for (const [id,key,min] of [['Name','name'],['X','x'],['Y','y'],['W','width',80],['H','height',60]]) {
         const field = $('reg'+id);
         field.onchange = () => {
+          if (key==='width' || key==='height') sel.fitClientAspect = false;
           sel[key] = key==='name' ? field.value.trim() || sel.name : clamp(Math.round(Number(field.value)),min ?? -100000,100000);
           field.value = sel[key];
           if (key === 'name') root.querySelector('.group-strip .accent-outline span').textContent = sel.name;
@@ -4712,6 +4745,7 @@ table.data-table tr:hover td { background: var(--bg-hover); }
           STORE.isDraggingCanvas = false;
           if (STORE.state.global.activeProfile !== s.global.activeProfile) return;
           if (moved && event.type === 'pointerup' && before === JSON.stringify(STORE.state.profile.regions)) {
+            if (r.width !== orig.w || r.height !== orig.h) r.fitClientAspect = false;
             Object.assign(dock, r);
             commitRegions(regions);
           }
@@ -5529,7 +5563,7 @@ table.data-table tr:hover td { background: var(--bg-hover); }
     root.innerHTML = `${pageHead()}
       <section class="pf-hero">
         <div>${brandMark()} EVE-O Next</div>
-        <span class="mono">v${esc(runtime?.version || '1.1.1')} &nbsp; / &nbsp; Rust · Windows x64</span>
+        <span class="mono">v${esc(runtime?.version || '1.1.2')} &nbsp; / &nbsp; Rust · Windows x64</span>
         ${link('https://github.com/gcasdfghjkl/EVE-O-Next', 'btnRepoSelf')}
       </section>
       <section class="card pf-credits">

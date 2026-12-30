@@ -94,6 +94,7 @@ pub const CMD_RESET_DEFAULT_SIZE: u32 = 1011;
 pub const CMD_UNDOCK: u32 = 1012;
 pub const CMD_UNDO: u32 = 1013;
 
+const PW_CLIENTONLY: u32 = 1;
 const PW_RENDERFULLCONTENT: u32 = 2;
 
 #[link(name = "user32")]
@@ -297,6 +298,7 @@ struct ThumbWindowState {
     maintain_aspect: bool,
     is_skipped: bool,
     is_docked: bool,
+    capture_client_only: bool,
 }
 
 impl ThumbWindowState {
@@ -490,6 +492,7 @@ impl ThumbnailWindow {
                         maintain_aspect: false,
                         is_skipped: false,
                         is_docked: false,
+                        capture_client_only: false,
                     },
                 );
             });
@@ -681,6 +684,7 @@ impl ThumbnailWindow {
         maintain_aspect: bool,
         is_skipped: bool,
         is_docked: bool,
+        capture_client_only: bool,
     ) {
         THUMB_STATES.with(|m| {
             if let Some(st) = m.borrow_mut().get_mut(&self.thumb_hwnd) {
@@ -690,6 +694,7 @@ impl ThumbnailWindow {
                 st.maintain_aspect = maintain_aspect;
                 st.is_skipped = is_skipped;
                 st.is_docked = is_docked;
+                st.capture_client_only = capture_client_only;
             }
         });
     }
@@ -850,15 +855,15 @@ unsafe extern "system" fn thumb_wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, l
             let mut rc = RECT { left: 0, top: 0, right: 0, bottom: 0 };
             GetClientRect(hwnd, &mut rc);
 
-            let (compat, src_hwnd) = THUMB_STATES.with(|m| {
+            let (compat, src_hwnd, client_only) = THUMB_STATES.with(|m| {
                 m.borrow()
                     .get(&hwnd)
-                    .map(|s| (s.compatibility_mode, s.source_hwnd))
-                    .unwrap_or((false, 0))
+                    .map(|s| (s.compatibility_mode, s.source_hwnd, s.capture_client_only))
+                    .unwrap_or((false, 0, false))
             });
 
             if compat && src_hwnd != 0 {
-                paint_compat_capture(hdc, src_hwnd, rc.right - rc.left, rc.bottom - rc.top);
+                paint_compat_capture(hdc, src_hwnd, rc.right - rc.left, rc.bottom - rc.top, client_only);
             } else {
                 let bg = CreateSolidBrush(rgb(10, 14, 22));
                 FillRect(hdc, &rc, bg);
@@ -1347,9 +1352,10 @@ unsafe fn show_thumbnail_context_menu(
     }
 }
 
-unsafe fn paint_compat_capture(hdc: windows_sys::Win32::Graphics::Gdi::HDC, src_hwnd: HWND, dst_w: i32, dst_h: i32) {
+unsafe fn paint_compat_capture(hdc: windows_sys::Win32::Graphics::Gdi::HDC, src_hwnd: HWND, dst_w: i32, dst_h: i32, client_only: bool) {
     let mut src_rc = RECT { left: 0, top: 0, right: 0, bottom: 0 };
-    if GetWindowRect(src_hwnd, &mut src_rc) == 0 {
+    let get_rect = if client_only { GetClientRect } else { GetWindowRect };
+    if get_rect(src_hwnd, &mut src_rc) == 0 {
         return;
     }
     let sw = (src_rc.right - src_rc.left).max(1);
@@ -1359,7 +1365,8 @@ unsafe fn paint_compat_capture(hdc: windows_sys::Win32::Graphics::Gdi::HDC, src_
     let bmp = CreateCompatibleBitmap(screen_dc, sw, sh);
     let old = SelectObject(mem_dc, bmp);
 
-    let ok = PrintWindow(src_hwnd, mem_dc, PW_RENDERFULLCONTENT);
+    let flags = PW_RENDERFULLCONTENT | if client_only { PW_CLIENTONLY } else { 0 };
+    let ok = PrintWindow(src_hwnd, mem_dc, flags);
     if ok == 0 {
         let src_dc = GetDC(src_hwnd);
         if src_dc != 0 {

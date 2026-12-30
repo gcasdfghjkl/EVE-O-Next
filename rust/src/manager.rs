@@ -67,6 +67,7 @@ pub struct ClientSnapshot {
     pub priority: bool,
     pub robin_hooked: bool,
     pub region_id: Option<String>,
+    pub game_size: Option<SizeI32>,
     pub x: i32,
     pub y: i32,
     pub width: i32,
@@ -427,9 +428,12 @@ impl AppManager {
         );
 
         // Update clients list & synchronize native DWM thumbnail windows
+        for client in &mut clients {
+            client.refresh_game_size(&self.clients);
+        }
         // Logging into a different character can reuse the same client window.
         if clients.len() != self.clients.len() || clients.iter().zip(&self.clients)
-            .any(|(new, old)| new.hwnd != old.hwnd || new.character_name != old.character_name) {
+            .any(|(new, old)| new.hwnd != old.hwnd || new.character_name != old.character_name || new.game_size != old.game_size) {
             self.state_dirty = true;
         }
         self.clients = clients;
@@ -453,12 +457,7 @@ impl AppManager {
 
         let prof = &self.config.profile;
         let combat_cfg = &self.config.global.combat;
-        let online_visible_titles: HashSet<&str> = self
-            .clients
-            .iter()
-            .filter(|cl| !prof.disabled_thumbnails.iter().any(|d| d == &cl.title))
-            .map(|cl| cl.title.as_str())
-            .collect();
+        let online_visible_titles = visible_aspects(prof, &self.clients);
         let target_thumb_aspect = (prof.thumbnail_width.max(64) as f64)
             / (prof.thumbnail_height.max(48) as f64);
 
@@ -521,7 +520,10 @@ impl AppManager {
             if let Some(tw_win) = self.thumbnails.get_mut(&c.hwnd) {
                 tw_win.set_compatibility_mode(prof.compatibility_mode, prof.opacity);
                 tw_win.set_show_frames(prof.show_frames);
-                tw_win.set_maintain_aspect(prof.maintain_aspect_ratio);
+                // A fitted tile already has the client-area aspect. DWM's source
+                // query may include the frame; do not letterbox it a second time.
+                let fitted = region_opt.is_some_and(|r| r.fit_client_aspect) && c.game_size.is_some();
+                tw_win.set_maintain_aspect(prof.maintain_aspect_ratio && !fitted);
                 if !is_dragging_this {
                     tw_win.set_bounds(tx, ty, tw, th, prof.always_on_top, prof.opacity);
                 }
@@ -537,6 +539,7 @@ impl AppManager {
                     prof.maintain_aspect_ratio,
                     skipped,
                     region_opt.is_some(),
+                    fitted,
                 );
 
                 let summary = self.combat.summary_for(&c.character_name, combat_cfg);
@@ -1203,6 +1206,7 @@ impl AppManager {
                 let cfg = &mut self.config.profile.regions[idx];
                 cfg.x = x;
                 cfg.y = y;
+                if (cfg.width, cfg.height) != (w, h) { cfg.fit_client_aspect = false; }
                 cfg.width = w;
                 cfg.height = h;
                 let _ = self.config.save_profile();
@@ -1252,6 +1256,7 @@ impl AppManager {
                     priority: prof.priority_clients.iter().any(|t| t == &c.title),
                     robin_hooked: self.robin.is_hooked(c.hwnd),
                     region_id,
+                    game_size: c.game_size,
                     x,
                     y,
                     width,
@@ -1628,17 +1633,26 @@ struct DockDrop {
     rect: (i32, i32, i32, i32),
 }
 
+// A missing key is offline/disabled. A present key without a measurement
+// still takes a slot, but cannot influence the group's aspect ratio.
+fn visible_aspects<'a>(p: &ProfileConfig, clients: &'a [DiscoveredClient]) -> HashMap<&'a str, Option<f64>> {
+    clients.iter().filter(|c| !p.disabled_thumbnails.contains(&c.title)).map(|c| {
+        let aspect = c.game_size.filter(|s| s.width > 0 && s.height > 0)
+            .map(|s| s.width as f64 / s.height as f64);
+        (c.title.as_str(), aspect)
+    }).collect()
+}
+
 // Preview and commit exactly the same permutation. A drop may change the number
 // of columns, so use the grid *after* insertion, not the current HWND bounds.
 fn dock_drop(
     p: &ProfileConfig, reg: &RegionConfig, clients: &[DiscoveredClient],
     positions: &HashMap<isize, (i32, i32)>, (x, y): (i32, i32), explicit_slot: bool,
 ) -> Option<DockDrop> {
-    let visible: HashSet<_> = clients.iter().filter(|c| !p.disabled_thumbnails.contains(&c.title))
-        .map(|c| c.title.as_str()).collect();
+    let visible = visible_aspects(p, clients);
     let order = p.order_for(reg);
     let rank = |n: &String| order.iter().position(|s| s == n).unwrap_or(usize::MAX);
-    let mut moving: Vec<_> = clients.iter().filter(|c| positions.contains_key(&c.hwnd) && visible.contains(c.title.as_str())).collect();
+    let mut moving: Vec<_> = clients.iter().filter(|c| positions.contains_key(&c.hwnd) && visible.contains_key(c.title.as_str())).collect();
     moving.sort_by_key(|c| {
         let (ix, iy) = positions[&c.hwnd];
         (rank(&c.title), iy, ix, &c.title)
@@ -1653,13 +1667,14 @@ fn dock_drop(
             members.insert(index, c.title.clone());
         }
     }
-    let mut active: Vec<_> = members.iter().filter(|n| visible.contains(n.as_str())).cloned().collect();
+    let mut active: Vec<_> = members.iter().filter(|n| visible.contains_key(n.as_str())).cloned().collect();
     let total = active.len();
     let first = block.first()?;
     let saved_slot = active.iter().position(|n| n == first)?;
-    active.retain(|n| !block.contains(n));
     let aspect = p.thumbnail_width.max(64) as f64 / p.thumbnail_height.max(48) as f64;
-    let grid = TileGrid::new(reg, total, aspect);
+    let grid = TileGrid::new(reg, &active, &visible, aspect);
+    let moving_aspect = visible[first.as_str()];
+    active.retain(|n| !block.contains(n));
     // Plain right-drag returns a detached client to its remembered position.
     // Alt explicitly picks a slot. An unused last-row cell restores the preset.
     let restore = !explicit_slot && block.len() == 1 && order.contains(first);
@@ -1670,24 +1685,22 @@ fn dock_drop(
     active.splice(slot..slot, block);
     project_order(&mut members, &active);
     Some(DockDrop { id: reg.id.clone(), name: reg.name.clone(), clients: members,
-        slot, total, rect: grid.rect(reg, slot) })
+        slot, total, rect: grid.rect(reg, slot, moving_aspect) })
 }
 
 /// Automatically tile multiple assigned clients into an aspect-aware non-overlapping grid inside `reg`.
 pub fn compute_region_tile_rect(
     reg: &RegionConfig,
     client_title: &str,
-    online_visible_titles: &HashSet<&str>,
+    online_visible_titles: &HashMap<&str, Option<f64>>,
     target_aspect: f64,
 ) -> (i32, i32, i32, i32) {
-    let active_in_reg: Vec<&str> = reg
+    let active_in_reg: Vec<_> = reg
         .clients
         .iter()
-        .map(|s| s.as_str())
-        .filter(|t| online_visible_titles.contains(t))
+        .filter(|t| online_visible_titles.contains_key(t.as_str()))
         .collect();
-    let count = active_in_reg.len();
-    if count <= 1 {
+    if active_in_reg.is_empty() {
         return (reg.x, reg.y, reg.width.max(64), reg.height.max(48));
     }
     let idx = active_in_reg
@@ -1695,31 +1708,52 @@ pub fn compute_region_tile_rect(
         .position(|&t| t == client_title)
         .unwrap_or(0);
 
-    TileGrid::new(reg, count, target_aspect).rect(reg, idx)
+    let game_aspect = online_visible_titles.get(client_title).copied().flatten();
+    TileGrid::new(reg, &active_in_reg, online_visible_titles, target_aspect).rect(reg, idx, game_aspect)
 }
 
 struct TileGrid { cols: usize, w: i32, h: i32 }
 
 impl TileGrid {
-    fn rect(&self, reg: &RegionConfig, idx: usize) -> (i32, i32, i32, i32) {
+    fn rect(&self, reg: &RegionConfig, idx: usize, game_aspect: Option<f64>) -> (i32, i32, i32, i32) {
         let x = reg.x + (idx % self.cols) as i32 * (self.w + 4);
         let y = reg.y + (idx / self.cols) as i32 * (self.h + 4);
+        if let Some(ratio) = game_aspect.filter(|_| reg.fit_client_aspect) {
+            let h = (self.w as f64 / ratio).round() as i32;
+            if h <= self.h { return (x, y, self.w, h.max(48)); }
+            let w = (self.h as f64 * ratio).round() as i32;
+            return (x, y, w.max(64), self.h);
+        }
         (x, y, self.w, self.h)
     }
 
-    fn new(reg: &RegionConfig, count: usize, target_aspect: f64) -> Self {
+    fn new(reg: &RegionConfig, active: &[impl AsRef<str>], visible: &HashMap<&str, Option<f64>>, fallback: f64) -> Self {
+        let count = active.len();
         let rw = reg.width.max(64);
         let rh = reg.height.max(48);
-        let desired = target_aspect.clamp(0.5, 4.0);
+        // At a common width the tallest game sets the row pitch. This is
+        // independent of roster order, including while dragging between docks.
+        let fitted = if reg.fit_client_aspect {
+            active.iter().filter_map(|n| visible[n.as_ref()]).reduce(f64::min)
+        } else { None };
+        let desired = fitted.unwrap_or_else(|| fallback.clamp(0.5, 4.0));
         let mut best_cols = 1;
         let mut best_score = f64::MAX;
         for cols in 1..=count {
             let rows = count.div_ceil(cols);
-            let cw = rw as f64 / cols as f64;
-            let ch = rh as f64 / rows as f64;
-            if cw < 48.0 || ch < 36.0 { continue; }
+            let (cw, ch) = if fitted.is_some() {
+                let cw = (rw + 4) / cols as i32 - 4;
+                let ch = (rh + 4) / rows as i32 - 4;
+                if cw < 64 || ch < 48 { continue; }
+                (cw as f64, ch as f64)
+            } else {
+                let cw = rw as f64 / cols as f64;
+                let ch = rh as f64 / rows as f64;
+                if cw < 48.0 || ch < 36.0 { continue; }
+                (cw, ch)
+            };
             let ratio_err = ((cw / ch) / desired).ln().abs();
-            let empty_slots = (cols * rows - count) as f64 * 0.08;
+            let empty_slots = (cols * rows - count) as f64 * if fitted.is_some() { 0.001 } else { 0.08 };
             let score = ratio_err + empty_slots;
             if score < best_score {
                 best_score = score;
@@ -1753,11 +1787,11 @@ mod dock_tests {
         p.disabled_thumbnails = vec!["Hidden".into()];
         p.regions = vec![
             RegionConfig {
-                id: "one".into(), name: "One".into(), source_cycle_id: None, x: 100, y: 200, width: 404, height: 112,
+                id: "one".into(), name: "One".into(), source_cycle_id: None, fit_client_aspect: false, x: 100, y: 200, width: 404, height: 112,
                 clients: vec!["A".into(), "Hidden".into(), "B".into(), "Offline".into()],
             },
             RegionConfig {
-                id: "two".into(), name: "Two".into(), source_cycle_id: None, x: -700, y: -200, width: 500, height: 200,
+                id: "two".into(), name: "Two".into(), source_cycle_id: None, fit_client_aspect: false, x: -700, y: -200, width: 500, height: 200,
                 clients: vec!["C".into()],
             },
         ];
@@ -1765,7 +1799,7 @@ mod dock_tests {
             manager.clients.push(DiscoveredClient {
                 hwnd: idx as isize + 1, title: title.to_string(), pid: 0, process_name: String::new(),
                 character_name: String::new(), is_eve: false, is_login: false, account_id: None,
-                active: false, minimized: false, window_rect: (0, 0, 0, 0),
+                active: false, minimized: false, window_rect: (0, 0, 0, 0), game_size: None,
             });
         }
         manager.sync_thumbnails();
@@ -1777,6 +1811,87 @@ mod dock_tests {
     fn pos(manager: &AppManager, hwnd: HWND) -> (i32, i32) {
         let thumb = &manager.thumbnails[&hwnd];
         (thumb.x, thumb.y)
+    }
+
+    #[test]
+    fn game_fit_uses_only_this_dock_and_previews_the_incoming_game() {
+        with_docks("game-fit", |m| {
+            for (c, (width, height)) in m.clients.iter_mut().zip([
+                (2560, 1440), (3440, 1440), (800, 800), (800, 900), (1600, 1200),
+            ]) {
+                c.is_eve = true;
+                c.game_size = Some(SizeI32 { width, height });
+            }
+            let p = &mut m.config.profile;
+            p.thumbnail_width = 192;
+            p.thumbnail_height = 250;
+            let reg = &mut p.regions[0];
+            reg.fit_client_aspect = true;
+            (reg.width, reg.height) = (388, 108);
+            let order = reg.clients.clone();
+            m.sync_thumbnails();
+            let rect = |m: &AppManager, hwnd| {
+                let t = &m.thumbnails[&hwnd];
+                (t.x, t.y, t.width, t.height)
+            };
+            assert_eq!(rect(m, 1), (100, 200, 192, 108));
+            assert_eq!(rect(m, 2), (296, 200, 192, 80));
+            assert_eq!(rect(m, 3), (-700, -200, 500, 200)); // untouched custom group
+            assert_eq!(m.config.profile.regions[0].clients, order);
+            m.config.profile.regions[0].height = 292;
+            m.on_drag_start(5, pos(m, 5), true);
+            m.on_drag_move(110, 360);
+            let target = m.drag.as_ref().unwrap().target.as_ref().unwrap();
+            assert_eq!((target.slot, target.rect), (2, (100, 348, 192, 144)));
+            let hint = target.rect;
+            m.on_drag_end();
+            assert_eq!(rect(m, 5), hint);
+            assert_eq!(rect(m, 2), (296, 200, 192, 80));
+            assert!(m.config.load_profile(&m.config.profile.name).regions[0].fit_client_aspect);
+            m.undo();
+            assert_eq!(m.config.profile.regions[0].clients, order);
+        });
+    }
+
+    #[test]
+    fn framed_source_measures_client_area_and_tracks_resizes() {
+        use windows_sys::Win32::Foundation::RECT;
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            AdjustWindowRect, CreateWindowExW, DestroyWindow, WS_OVERLAPPEDWINDOW,
+        };
+        with_docks("framed-size", |m| unsafe {
+            let mut c = m.clients[0].clone();
+            c.is_eve = true;
+            let style = WS_OVERLAPPEDWINDOW;
+            c.hwnd = CreateWindowExW(0, crate::win32_util::to_wide("STATIC").as_ptr(), std::ptr::null(),
+                style, 0, 0, 800, 600, 0, 0, 0, std::ptr::null());
+            assert_ne!(c.hwnd, 0);
+            for (width, height) in [(1280, 720), (1280, 800)] {
+                let mut rc = RECT { left: 0, top: 0, right: width, bottom: height };
+                assert_ne!(AdjustWindowRect(&mut rc, style, 0), 0);
+                assert_ne!(SetWindowPos(c.hwnd, 0, 0, 0, rc.right-rc.left, rc.bottom-rc.top, SWP_NOZORDER | SWP_NOACTIVATE), 0);
+                c.refresh_game_size(&[]);
+                assert_eq!(c.game_size, Some(SizeI32 { width, height }));
+            }
+            DestroyWindow(c.hwnd);
+        });
+    }
+
+    #[test]
+    fn minimized_game_retains_only_its_own_last_size() {
+        with_docks("minimized", |m| {
+            let mut c = m.clients[0].clone();
+            c.is_eve = true;
+            c.game_size = Some(SizeI32 { width: 1920, height: 1200 });
+            let previous = [c.clone()];
+            c.game_size = None;
+            c.minimized = true;
+            c.refresh_game_size(&previous);
+            assert_eq!(c.game_size, previous[0].game_size);
+            c.pid += 1;
+            c.refresh_game_size(&previous);
+            assert_eq!(c.game_size, None);
+        });
     }
 
     #[test]
@@ -1795,6 +1910,11 @@ mod dock_tests {
             p.regions.truncate(1);
             let r = &mut p.regions[0];
             (r.x, r.y, r.width, r.height) = (884, 33, 584, 332);
+            r.fit_client_aspect = true;
+            for c in &mut m.clients {
+                c.is_eve = true;
+                c.game_size = Some(SizeI32 { width: 2560, height: 1440 });
+            }
             r.clients = m.clients.iter().map(|c| c.title.clone()).collect();
             p.dock_order.clear();
             m.config.save_profile().unwrap();

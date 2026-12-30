@@ -1310,7 +1310,6 @@ mod tests {
 
     #[test]
     fn test_second_audit_regressions() {
-        use std::collections::HashSet;
         use crate::config::{sanitize_profile_name, RegionConfig};
         use crate::manager::compute_region_tile_rect;
         use crate::thumbnail::normalize_anchor;
@@ -1343,13 +1342,14 @@ mod tests {
             id: "r1".into(),
             name: "Dock 1".into(),
             source_cycle_id: None,
+            fit_client_aspect: false,
             x: 100,
             y: 200,
             width: 404,
             height: 244,
             clients: titles.clone(),
         };
-        let visible: HashSet<&str> = titles.iter().map(|s| s.as_str()).collect();
+        let visible = titles.iter().map(|s| (s.as_str(), None)).collect();
         let rects: Vec<(i32, i32, i32, i32)> = titles
             .iter()
             .map(|t| compute_region_tile_rect(&reg, t, &visible, 16.0 / 9.0))

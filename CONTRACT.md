@@ -1,7 +1,7 @@
 # EVE-O Next — Architecture & IPC Contract
 
 - **Author**: `black meow cat`
-- **Version**: `1.1.1`
+- **Version**: `1.1.2`
 - **License**: `WTFPL`
 
 This contract defines the JSON RPC bridge, configuration schema, and companion NamedPipe protocol shared across:
@@ -23,7 +23,7 @@ This contract defines the JSON RPC bridge, configuration schema, and companion N
 {
   "runtime": {
     "engine": "rust",
-    "version": "1.1.1",
+    "version": "1.1.2",
     "pid": 12345,
     "workingSetMb": 18.4,
     "robinDllPresent": true,
@@ -152,7 +152,7 @@ This contract defines the JSON RPC bridge, configuration schema, and companion N
     "regionDragDocking": true,
     "dockOrder": ["EVE - Wingman Alpha", "EVE - black meow cat"],
     "regions": [
-      { "id": "reg-1", "name": "Main Dock", "x": 100, "y": 100, "width": 256, "height": 144, "clients": [] }
+      { "id": "reg-1", "name": "Main Dock", "x": 100, "y": 100, "width": 256, "height": 144, "fitClientAspect": true, "clients": [] }
     ],
     "previewApps": ["Discord", "chrome"],
     "disabledThumbnails": [],
@@ -180,6 +180,7 @@ This contract defines the JSON RPC bridge, configuration schema, and companion N
       "priority": true,
       "robinHooked": true,
       "regionId": null,
+      "gameSize": { "width": 2560, "height": 1440 },
       "x": 881, "y": 250, "width": 192, "height": 108,
       "portraitDataUrl": "data:image/jpeg;base64,...",
       "solarSystem": "Jita",
@@ -242,6 +243,7 @@ This contract defines the JSON RPC bridge, configuration schema, and companion N
 - `saveRegions` `{ regions, regionsEnabled, regionDragDocking, reorderDockId? }` sets `reorderDockId` only for explicit reorders, which update the preset. A region may store `sourceCycleId` to follow that specific cycle; otherwise the first cycle containing a title owns it. Legacy profiles seed `dockOrder` from cycles, then remaining dock members.
   - With `regionsEnabled`, right-dragging a member moves its whole region, including when drag-to-dock is disabled. Membership and order do not change. Alt at press moves a single member; `regionDragDocking` allows dropping it in another region. Shift bypasses edge snapping.
   - The editor assigns a title to at most one region. Grouping all online EVE clients or a cycle group sends one `saveRegions` command, not one command per client.
+  - `gameSize` is the measured EVE client area (not the thumbnail or window frame), retained for the same minimized window and null if unknown. `fitClientAspect` defaults to false for existing regions. Creating or fitting a dock enables it; manual resizing disables it. Only online, enabled members contribute to row pitch. Measured games keep their individual aspect, using the tallest game at a common width to align rows. If none is measurable, use the profile thumbnail ratio. Fitting changes dimensions, not order or origin.
   - A plain right-drag back restores a known single client to its remembered order. Alt selects an insertion slot in the post-drop grid. A click-through overlay marks the actual destination. Undo restores layout and shared order, not hotkeys or cycle membership.
 - `undoLayout` `{}` → `{ ok: boolean }` restores the most recent layout edit. The context menu shares this in-memory stack (up to 25 entries, cleared on profile switch). Check `canUndoLayout` in state events.
 - `setRegionEditMode` `{ enabled }`

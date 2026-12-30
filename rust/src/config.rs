@@ -305,6 +305,8 @@ pub struct RegionConfig {
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_cycle_id: Option<String>,
+    #[serde(default)]
+    pub fit_client_aspect: bool,
     pub x: i32,
     pub y: i32,
     pub width: i32,
@@ -1199,7 +1201,7 @@ pub fn parse_legacy_profile_value(name: &str, v: &Value) -> ProfileConfig {
             let y = loc.map(|l| l.y).or_else(|| r.get("Y").and_then(|n| n.as_i64()).map(|n| n as i32)).unwrap_or(100);
             let width = sz.map(|s| s.width).or_else(|| r.get("Width").and_then(|n| n.as_i64()).map(|n| n as i32)).unwrap_or(p.thumbnail_width);
             let height = sz.map(|s| s.height).or_else(|| r.get("Height").and_then(|n| n.as_i64()).map(|n| n as i32)).unwrap_or(p.thumbnail_height);
-            p.regions.push(RegionConfig { id, name, source_cycle_id: None, x, y, width, height, clients: Vec::new() });
+            p.regions.push(RegionConfig { id, name, source_cycle_id: None, fit_client_aspect: false, x, y, width, height, clients: Vec::new() });
         }
     }
     if let Some(map) = v.get("ClientRegionAssignments").and_then(|x| x.as_object()) {

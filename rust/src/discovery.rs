@@ -10,11 +10,12 @@ use windows_sys::Win32::System::Threading::{
     OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GetForegroundWindow, GetWindow, GetWindowLongW, GetWindowRect, GetWindowTextLengthW,
+    EnumWindows, GetClientRect, GetForegroundWindow, GetWindow, GetWindowLongW, GetWindowRect, GetWindowTextLengthW,
     GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, GWL_EXSTYLE, GW_OWNER,
     MONITORINFOF_PRIMARY, WS_EX_TOOLWINDOW,
 };
 
+use crate::config::SizeI32;
 use crate::win32_util::{base64_decode_url, from_wide, get_process_name_from_pid, OwnedHandle};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -50,6 +51,23 @@ pub struct DiscoveredClient {
     pub active: bool,
     pub minimized: bool,
     pub window_rect: (i32, i32, i32, i32),
+    pub game_size: Option<SizeI32>,
+}
+
+impl DiscoveredClient {
+    // DWM shows the client area, not the frame. Never use an iconic window's
+    // placeholder bounds or carry a measurement over to a reused HWND.
+    pub fn refresh_game_size(&mut self, previous: &[Self]) {
+        if !self.is_eve || self.is_login { return; }
+        let mut rc = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+        self.game_size = if !self.minimized && unsafe { GetClientRect(self.hwnd, &mut rc) } != 0
+            && rc.right >= 64 && rc.bottom >= 48 {
+            Some(SizeI32 { width: rc.right, height: rc.bottom })
+        } else {
+            previous.iter().find(|c| c.hwnd == self.hwnd && c.pid == self.pid && c.title == self.title)
+                .and_then(|c| c.game_size)
+        };
+    }
 }
 
 #[derive(Debug, Default)]
@@ -185,6 +203,7 @@ impl DiscoveryCache {
                     character_name: char_name,
                     process_name: proc_name,
                     is_eve: true,
+                    game_size: None,
                     is_login,
                     account_id,
                     active: w.hwnd == fg_hwnd,
@@ -204,6 +223,7 @@ impl DiscoveryCache {
                     character_name: w.title,
                     process_name: proc_name,
                     is_eve: false,
+                    game_size: None,
                     is_login: false,
                     account_id: None,
                     active: w.hwnd == fg_hwnd,
