@@ -1,0 +1,39 @@
+// Windows resources only. No CRT, framework or runtime initialization.
+1 VERSIONINFO
+ FILEVERSION 0,1,0,0
+ PRODUCTVERSION 0,1,0,0
+ FILEFLAGSMASK 0x3fL
+ FILEFLAGS 0x2L
+ FILEOS 0x40004L
+ FILETYPE 0x1L
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904B0"
+    BEGIN
+      VALUE "FileDescription", "EVE-O BYTE / x64 ASM experiment\0"
+      VALUE "FileVersion", "0.1.0\0"
+      VALUE "OriginalFilename", "eve-o-byte.exe\0"
+      VALUE "ProductName", "EVE-O BYTE\0"
+      VALUE "ProductVersion", "0.1.0\0"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x0409, 1200
+  END
+END
+
+// 16 x 16, two-color indexed signal meter. RT_GROUP_ICON and RT_ICON.
+1 14
+BEGIN
+    0, 1, 1, 0x1010, 2, 1, 1, 176L, 2
+END
+2 3
+BEGIN
+    40L, 16L, 32L, 1, 1, 0L, 64L, 0L, 0L, 2L, 0L,
+    0x0011131dL, 0x0068ffb0L,
+    0L, 0L, 0L, 0xb83bL, 0xb83bL, 0xb83bL, 0xb83bL, 0xb803L,
+    0xb803L, 0xb803L, 0x3800L, 0x3800L, 0x3800L, 0L, 0L, 0L,
+    0L,0L,0L,0L,0L,0L,0L,0L,0L,0L,0L,0L,0L,0L,0L,0L
+END
