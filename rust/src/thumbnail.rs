@@ -13,7 +13,7 @@ use windows_sys::Win32::Graphics::Dwm::{
     DWM_TNP_RECTDESTINATION, DWM_TNP_SOURCECLIENTAREAONLY, DWM_TNP_VISIBLE,
 };
 use windows_sys::Win32::Graphics::Gdi::{
-    BeginPaint, BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreatePen,
+    BeginPaint, BitBlt, ClientToScreen, CreateCompatibleBitmap, CreateCompatibleDC, CreatePen,
     CreateSolidBrush, DeleteDC, DeleteObject, DrawTextW, Ellipse, EndPaint, FillRect, FrameRect,
     GetDC, InvalidateRect, LineTo, MoveToEx, ReleaseDC, SelectObject, SetBkMode, SetTextColor,
     StretchBlt, DT_NOPREFIX, DT_SINGLELINE, HALFTONE, PAINTSTRUCT, PS_SOLID, SRCCOPY, TRANSPARENT,
@@ -22,7 +22,7 @@ use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::SystemServices::{MK_RBUTTON, MK_SHIFT};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     GetCapture, GetKeyState, ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT,
-    VK_CONTROL, VK_SHIFT,
+    VK_CONTROL, VK_MENU, VK_SHIFT,
 };
 use windows_sys::Win32::UI::Controls::WM_MOUSELEAVE;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
@@ -35,7 +35,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE,
     SW_SHOWNOACTIVATE, TPM_LEFTALIGN, TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_APP, WM_CAPTURECHANGED,
     WM_ERASEBKGND, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_NULL, WM_PAINT, WM_RBUTTONDOWN,
-    WM_RBUTTONUP, WM_SIZE, WNDCLASSEXW, WS_BORDER, WS_CAPTION, WS_EX_LAYERED, WS_EX_NOACTIVATE,
+    WM_RBUTTONUP, WM_EXITSIZEMOVE, WNDCLASSEXW, WS_BORDER, WS_CAPTION, WS_EX_LAYERED, WS_EX_NOACTIVATE,
     WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP, WS_THICKFRAME,
 };
 
@@ -57,6 +57,24 @@ pub const WM_THUMB_CONTEXT_CMD: u32 = WM_APP + 107;
 pub const WM_THUMB_HOVER_ENTER: u32 = WM_APP + 108;
 pub const WM_THUMB_HOVER_LEAVE: u32 = WM_APP + 109;
 pub const WM_REGION_CHANGED: u32 = WM_APP + 110;
+pub const WM_THUMB_DRAG_SINGLE: u32 = WM_APP + 111;
+
+// Private x64 messages: preserve signed virtual desktop coordinates on large monitor arrays.
+fn drag_point(pt: POINT) -> LPARAM {
+    ((pt.y as LPARAM) << 32) | pt.x as u32 as LPARAM
+}
+
+pub fn unpack_drag_point(packed: LPARAM) -> (i32, i32) {
+    (packed as i32, (packed >> 32) as i32)
+}
+
+unsafe fn button_screen_point(hwnd: HWND, lparam: LPARAM) -> POINT {
+    let mut pt = POINT { x: lparam as i16 as i32, y: (lparam >> 16) as i16 as i32 };
+    if ClientToScreen(hwnd, &mut pt) == 0 {
+        GetCursorPos(&mut pt);
+    }
+    pt
+}
 
 // Context menu command IDs
 pub const CMD_MINIMIZE: u32 = 1001;
@@ -272,6 +290,7 @@ struct ThumbWindowState {
     interactive_move: bool,
     dragging: bool,
     drag_start_cursor: POINT,
+    drag_single: bool,
     hover_tracked: bool,
     menu_order: Vec<String>,
     menu_language: String,
@@ -279,6 +298,20 @@ struct ThumbWindowState {
     maintain_aspect: bool,
     is_skipped: bool,
     is_docked: bool,
+}
+
+impl ThumbWindowState {
+    // Windows can coalesce every intervening move on a quick press-and-release.
+    // Decide once, using the same threshold for WM_MOUSEMOVE and WM_RBUTTONUP.
+    fn check_drag_threshold(&mut self, pt: POINT) {
+        if self.dragging || !self.rbutton_down { return; }
+        let origin = self.drag_start_cursor;
+        if pt.x.abs_diff(origin.x) > 4 || pt.y.abs_diff(origin.y) > 4 {
+            self.dragging = true;
+            let msg = if self.drag_single { WM_THUMB_DRAG_SINGLE } else { WM_THUMB_DRAG_START };
+            unsafe { PostMessageW(self.notify_hwnd, msg, self.source_hwnd as WPARAM, drag_point(origin)); }
+        }
+    }
 }
 
 thread_local! {
@@ -450,6 +483,7 @@ impl ThumbnailWindow {
                         interactive_move: false,
                         dragging: false,
                         drag_start_cursor: POINT { x: 0, y: 0 },
+                        drag_single: false,
                         hover_tracked: false,
                         menu_order: Vec::new(),
                         menu_language: "zh-CN".into(),
@@ -572,7 +606,7 @@ impl ThumbnailWindow {
         }
     }
 
-    pub fn begin_interactive_move(&self) {
+    pub fn begin_interactive_move(&self) -> (i32, i32) {
         unsafe {
             let mut pt = POINT { x: 0, y: 0 };
             GetCursorPos(&mut pt);
@@ -586,6 +620,7 @@ impl ThumbnailWindow {
                     st.drag_start_cursor = pt;
                 }
             });
+            (pt.x, pt.y)
         }
     }
 
@@ -878,8 +913,8 @@ unsafe extern "system" fn thumb_wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, l
             return 0;
         }
         WM_RBUTTONDOWN => {
-            let mut pt = POINT { x: 0, y: 0 };
-            GetCursorPos(&mut pt);
+            // Use the original press, not a later cursor sample after the drag threshold.
+            let pt = button_screen_point(hwnd, lparam);
             let finish_move = THUMB_STATES.with(|m| {
                 if let Some(st) = m.borrow_mut().get_mut(&hwnd) {
                     if st.interactive_move {
@@ -892,6 +927,7 @@ unsafe extern "system" fn thumb_wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, l
                     st.rbutton_down = true;
                     st.dragging = false;
                     st.drag_start_cursor = pt;
+                    st.drag_single = GetKeyState(VK_MENU as i32) < 0;
                 }
                 None
             });
@@ -927,7 +963,6 @@ unsafe extern "system" fn thumb_wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, l
             GetCursorPos(&mut pt);
             let rbutton_physically_down = wparam & MK_RBUTTON as usize != 0;
 
-            let mut start_drag: Option<(HWND, HWND)> = None;
             let mut move_drag: Option<(HWND, HWND, i32, i32)> = None;
             let mut end_stale_drag: Option<(HWND, HWND)> = None;
             let mut enter_hover: Option<(HWND, HWND)> = None;
@@ -956,12 +991,7 @@ unsafe extern "system" fn thumb_wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, l
                                 end_stale_drag = Some((st.notify_hwnd, st.source_hwnd));
                             }
                         } else {
-                            let dx = pt.x - st.drag_start_cursor.x;
-                            let dy = pt.y - st.drag_start_cursor.y;
-                            if !st.dragging && (dx.abs() > 4 || dy.abs() > 4) {
-                                st.dragging = true;
-                                start_drag = Some((st.notify_hwnd, st.source_hwnd));
-                            }
+                            st.check_drag_threshold(pt);
                             if st.dragging {
                                 move_drag = Some((st.notify_hwnd, st.source_hwnd, pt.x, pt.y));
                             }
@@ -977,12 +1007,8 @@ unsafe extern "system" fn thumb_wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, l
                 ReleaseCapture();
                 PostMessageW(notify, WM_THUMB_DRAG_END, src as WPARAM, 0);
             }
-            if let Some((notify, src)) = start_drag {
-                PostMessageW(notify, WM_THUMB_DRAG_START, src as WPARAM, 0);
-            }
             if let Some((notify, src, cx, cy)) = move_drag {
-                let packed = ((cy as u32 & 0xFFFF) << 16) | (cx as u32 & 0xFFFF);
-                PostMessageW(notify, WM_THUMB_DRAG_MOVE, src as WPARAM, packed as LPARAM);
+                PostMessageW(notify, WM_THUMB_DRAG_MOVE, src as WPARAM, drag_point(POINT { x: cx, y: cy }));
             }
             return 0;
         }
@@ -1004,8 +1030,10 @@ unsafe extern "system" fn thumb_wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, l
             // ReleaseCapture synchronously re-enters WM_CAPTURECHANGED. Consume the
             // gesture before that handler clears it, and drop the RefCell borrow first.
             let shift = wparam & MK_SHIFT as usize != 0;
+            let end = button_screen_point(hwnd, lparam);
             let state = THUMB_STATES.with(|m| {
                 if let Some(st) = m.borrow_mut().get_mut(&hwnd) {
+                    st.check_drag_threshold(end);
                     let was_dragging = st.dragging || st.interactive_move;
                     let had_rbutton = st.rbutton_down;
                     st.rbutton_down = false;
@@ -1033,6 +1061,8 @@ unsafe extern "system" fn thumb_wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, l
             }
             if let Some((was_dragging, notify, src, menu_order, lang, menu_theme, maintain_aspect, is_skipped, is_docked)) = state {
                 if was_dragging {
+                    // WM_MOUSEMOVE may be coalesced; commit the exact release point.
+                    PostMessageW(notify, WM_THUMB_DRAG_MOVE, src as WPARAM, drag_point(end));
                     PostMessageW(notify, WM_THUMB_DRAG_END, src as WPARAM, 0);
                 } else if shift {
                     PostMessageW(notify, WM_THUMB_TOGGLE_SELECT, src as WPARAM, 0);
@@ -1068,6 +1098,39 @@ mod mouse_tests {
         let mut msg: MSG = std::mem::zeroed();
         (PeekMessageW(&mut msg, 0, WM_THUMB_DRAG_END, WM_THUMB_CONTEXT_CMD, PM_REMOVE) != 0)
             .then_some((msg.message, msg.wParam, msg.lParam))
+    }
+
+    #[test]
+    fn drag_messages_keep_origin_single_mode_and_signed_screen_coordinates() {
+        let point = POINT { x: -40000, y: 42000 };
+        assert_eq!(unpack_drag_point(drag_point(point)), (-40000, 42000));
+        let thumb = ThumbnailWindow::create(42, 0, -32000, -32000, 120, 80, false, false, 1.0, true).unwrap();
+        let hwnd = thumb.thumb_hwnd;
+        unsafe {
+            for (single, start_msg) in [(false, WM_THUMB_DRAG_START), (true, WM_THUMB_DRAG_SINGLE)] {
+                SendMessageW(hwnd, WM_RBUTTONDOWN, MK_RBUTTON as usize, 8 | 12 << 16);
+                let origin = THUMB_STATES.with(|m| {
+                    let mut states = m.borrow_mut();
+                    let st = states.get_mut(&hwnd).unwrap();
+                    st.drag_single = single;
+                    st.drag_start_cursor
+                });
+                if !single {
+                    SendMessageW(hwnd, WM_MOUSEMOVE, MK_RBUTTON as usize, 0);
+                }
+                SendMessageW(hwnd, WM_RBUTTONUP, 0, 19 | 25 << 16);
+                let mut msg: MSG = std::mem::zeroed();
+                assert_ne!(PeekMessageW(&mut msg, 0, start_msg, start_msg, PM_REMOVE), 0);
+                assert_eq!(msg.wParam, 42);
+                assert_eq!(msg.lParam, drag_point(origin));
+                let mut last = None;
+                while PeekMessageW(&mut msg, 0, WM_THUMB_DRAG_MOVE, WM_THUMB_DRAG_MOVE, PM_REMOVE) != 0 {
+                    last = Some(unpack_drag_point(msg.lParam));
+                }
+                assert_eq!(last, Some((origin.x + 11, origin.y + 13)));
+                assert_eq!(next_action(), Some((WM_THUMB_DRAG_END, 42, 0)));
+            }
+        }
     }
 
     #[test]
@@ -1196,7 +1259,12 @@ unsafe fn show_thumbnail_context_menu(
                 AppendMenuW(menu, MF_STRING, CMD_SKIP_CYCLE as usize, s.as_ptr());
             }
             "move" => {
-                let s = to_wide(if en { "Move Thumbnail" } else { "移动缩略图" });
+                let s = to_wide(match (en, is_docked) {
+                    (true, true) => "Move Entire Dock",
+                    (false, true) => "移动整个停靠区",
+                    (true, false) => "Move Thumbnail",
+                    (false, false) => "移动缩略图",
+                });
                 AppendMenuW(menu, MF_STRING, CMD_MOVE as usize, s.as_ptr());
             }
             "resizeAll" => {
@@ -1475,7 +1543,8 @@ unsafe extern "system" fn region_wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, 
             EndPaint(hwnd, &ps);
             return 0;
         }
-        WM_SIZE | windows_sys::Win32::UI::WindowsAndMessaging::WM_EXITSIZEMOVE => {
+        // One edit, one undo entry. Programmatic positioning must not commit an edit.
+        WM_EXITSIZEMOVE => {
             let notify = REGION_STATES.with(|m| m.borrow().get(&hwnd).map(|(_, _, n)| *n));
             if let Some(n) = notify {
                 if n != 0 {

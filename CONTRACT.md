@@ -1,11 +1,11 @@
 # EVE-O Next — Architecture & IPC Contract
 
 - **Author**: `black meow cat`
-- **Version**: `1.0.12`
+- **Version**: `1.1.0`
 - **License**: `WTFPL`
 
 This contract defines the JSON RPC bridge, configuration schema, and companion NamedPipe protocol shared across:
-- `ui/index.html` (Offline WebView2 Tactical Frontend, bilingual `zh-CN` / `en`, 4 themes)
+- `ui/index.html` and `ui/orbit.webp` (embedded offline WebView2 frontend, bilingual `zh-CN` / `en`, 4 themes, 6 sections and 16 pages)
 - `rust` (Pure Native Rust x64 Single-File Host: Win32/DWM + WASAPI + Zero-SQLite Telemetry)
 - `robin-rs` (Embedded Native Rust x64 DX11 FPS Limiter & Wwise Audio Mute DLL: `Eve-O-Preview.Robin.dll`)
 
@@ -23,7 +23,7 @@ This contract defines the JSON RPC bridge, configuration schema, and companion N
 {
   "runtime": {
     "engine": "rust",
-    "version": "1.0.12",
+    "version": "1.1.0",
     "pid": 12345,
     "workingSetMb": 18.4,
     "robinDllPresent": true,
@@ -206,7 +206,8 @@ This contract defines the JSON RPC bridge, configuration schema, and companion N
     }
   ],
   "allThumbnailsHidden": false,
-  "editingRegionsOnScreen": false
+  "editingRegionsOnScreen": false,
+  "canUndoLayout": false
 }
 ```
 
@@ -237,6 +238,9 @@ This contract defines the JSON RPC bridge, configuration schema, and companion N
 - `removePreviewApp` `{ processName }`
 - `saveCycleGroups` `{ groups, cycleLoginHotkey }`
 - `saveRegions` `{ regions, regionsEnabled, regionDragDocking }`
+  - With `regionsEnabled`, right-dragging a member moves its whole region, including when drag-to-dock is disabled. Membership and order do not change. Alt at press moves a single member; `regionDragDocking` allows dropping it in another region. Shift bypasses edge snapping.
+  - The editor assigns a title to at most one region. Grouping all online EVE clients or a cycle group sends one `saveRegions` command, not one command per client.
+- `undoLayout` `{}` → `{ ok: boolean }` restores the most recent layout edit. The context menu shares this in-memory stack (up to 25 entries, cleared on profile switch). Check `canUndoLayout` in state events.
 - `setRegionEditMode` `{ enabled }`
 - `combatSimulate` `{ enabled }`
 - `combatReset` `{}`

@@ -49,7 +49,8 @@ use crate::hotkeys::WM_HOTKEY_ACTION;
 use crate::manager::AppManager;
 use crate::thumbnail::{
     run_dwm_synthetic_self_test, WM_REGION_CHANGED, WM_THUMB_ACTIVATE, WM_THUMB_CONTEXT_CMD,
-    WM_THUMB_DRAG_END, WM_THUMB_DRAG_MOVE, WM_THUMB_DRAG_START, WM_THUMB_HOVER_ENTER,
+    unpack_drag_point, WM_THUMB_DRAG_END, WM_THUMB_DRAG_MOVE, WM_THUMB_DRAG_START,
+    WM_THUMB_DRAG_SINGLE, WM_THUMB_HOVER_ENTER,
     WM_THUMB_HOVER_LEAVE, WM_THUMB_MINIMIZE, WM_THUMB_RETURN_NON_EVE, WM_THUMB_TOGGLE_SELECT,
 };
 use crate::ui_host::{UiHost, EMBEDDED_UI_HTML, WM_UI_WEB_MESSAGE, WM_UI_WINDOW_CLOSED};
@@ -632,13 +633,18 @@ unsafe extern "system" fn controller_wnd_proc(hwnd: HWND, msg: u32, wparam: WPAR
             CTX.with(|c| { if let Ok(mut g) = c.try_borrow_mut() { if let Some(ref mut ctx) = *g { ctx.manager.return_to_last_non_eve(); } } });
             return 0;
         }
-        WM_THUMB_DRAG_START => {
-            CTX.with(|c| { if let Ok(mut g) = c.try_borrow_mut() { if let Some(ref mut ctx) = *g { ctx.manager.on_drag_start(wparam as isize); } } });
+        WM_THUMB_DRAG_START | WM_THUMB_DRAG_SINGLE => {
+            CTX.with(|c| {
+                if let Ok(mut g) = c.try_borrow_mut() {
+                    if let Some(ref mut ctx) = *g {
+                        ctx.manager.on_drag_start(wparam as isize, unpack_drag_point(lparam), msg == WM_THUMB_DRAG_SINGLE);
+                    }
+                }
+            });
             return 0;
         }
         WM_THUMB_DRAG_MOVE => {
-            let cx = (lparam & 0xFFFF) as i16 as i32;
-            let cy = ((lparam >> 16) & 0xFFFF) as i16 as i32;
+            let (cx, cy) = unpack_drag_point(lparam);
             CTX.with(|c| { if let Ok(mut g) = c.try_borrow_mut() { if let Some(ref mut ctx) = *g { ctx.manager.on_drag_move(cx, cy); } } });
             return 0;
         }

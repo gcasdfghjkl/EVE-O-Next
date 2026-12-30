@@ -47,11 +47,26 @@ pub fn load_ui_html() -> String {
     if runtime_override.is_file() {
         if let Ok(text) = std::fs::read_to_string(&runtime_override) {
             if !text.trim().is_empty() {
-                return text;
+                return resolve_artwork(&text);
             }
         }
     }
-    EMBEDDED_UI_HTML.to_string()
+    resolve_artwork(EMBEDDED_UI_HTML)
+}
+
+fn resolve_artwork(html: &str) -> String {
+    // NavigateToString has no file origin. Keep the browser demo's artwork
+    // relative in source, and resolve it offline in the single-file build.
+    let sky = crate::win32_util::base64_encode(include_bytes!("../../ui/orbit.webp"));
+    html.replace("url('orbit.webp')", &format!("url('data:image/webp;base64,{sky}')"))
+}
+
+#[test]
+fn standalone_webview_has_artwork_within_navigation_limit() {
+    let page = resolve_artwork(EMBEDDED_UI_HTML);
+    assert!(page.contains("url('data:image/webp;base64,UklGR"));
+    assert!(!page.contains("orbit.webp"));
+    assert!(page.encode_utf16().count() * 2 < 2 * 1024 * 1024);
 }
 
 // ============================================================================

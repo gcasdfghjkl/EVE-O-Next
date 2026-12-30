@@ -4,11 +4,11 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use windows_sys::Win32::Foundation::{HWND, POINT};
+use windows_sys::Win32::Foundation::HWND;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_SHIFT};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     GetForegroundWindow, GetWindowPlacement, IsChild, IsWindow, SetTimer,
-    SetWindowPos, ShowWindow, ShowWindowAsync, SWP_NOACTIVATE, SWP_NOZORDER, SW_MINIMIZE,
+    SetWindowPos, ShowWindow, ShowWindowAsync, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SW_MINIMIZE,
     SW_SHOWMAXIMIZED, WINDOWPLACEMENT,
 };
 
@@ -92,6 +92,7 @@ pub struct FullAppSnapshot {
     pub combat_events: Vec<CombatEventDto>,
     pub all_thumbnails_hidden: bool,
     pub editing_regions_on_screen: bool,
+    pub can_undo_layout: bool,
 }
 
 struct DragSession {
@@ -99,6 +100,16 @@ struct DragSession {
     start_cursor: (i32, i32),
     initial_positions: HashMap<isize, (i32, i32)>,
     hover_region_id: Option<String>,
+    moving_region: Option<RegionDrag>,
+    single: bool,
+}
+
+struct RegionDrag {
+    id: String,
+    origin: PointI32,
+    target: PointI32,
+    width: i32,
+    height: i32,
 }
 
 struct UndoSnapshot {
@@ -108,6 +119,9 @@ struct UndoSnapshot {
     thumbnail_width: i32,
     thumbnail_height: i32,
     regions: Vec<RegionConfig>,
+    regions_enabled: bool,
+    region_drag_docking: bool,
+    login_position: PointI32,
 }
 
 pub struct AppManager {
@@ -151,7 +165,10 @@ pub struct AppManager {
 
 impl AppManager {
     pub fn new(notify_hwnd: HWND) -> Self {
-        let config = ConfigStore::open_default();
+        Self::with_config(notify_hwnd, ConfigStore::open_default())
+    }
+
+    fn with_config(notify_hwnd: HWND, config: ConfigStore) -> Self {
         let base_dir = config.base_dir.clone();
         let mut hotkeys = HotkeyManager::new(notify_hwnd);
         hotkeys.configure(&config.profile);
@@ -522,7 +539,11 @@ impl AppManager {
                             prof.regions
                                 .iter()
                                 .find(|r| &r.id == rid)
-                                .map(|r| format!("Release to dock -> {}", r.name))
+                                .map(|r| if self.config.global.language == "en" {
+                                    format!("Release to dock → {}", r.name)
+                                } else {
+                                    format!("松开以停靠 → {}", r.name)
+                                })
                         })
                     } else {
                         None
@@ -783,46 +804,70 @@ impl AppManager {
             thumbnail_width: self.config.profile.thumbnail_width,
             thumbnail_height: self.config.profile.thumbnail_height,
             regions: self.config.profile.regions.clone(),
+            regions_enabled: self.config.profile.regions_enabled,
+            region_drag_docking: self.config.profile.region_drag_docking,
+            login_position: PointI32 {
+                x: self.config.profile.login_thumbnail_x,
+                y: self.config.profile.login_thumbnail_y,
+            },
         });
     }
 
     pub fn undo(&mut self) {
         if let Some(snap) = self.undo_stack.pop() {
+            self.drag = None;
             self.config.profile.flat_layout = snap.flat_layout;
             self.config.profile.per_client_layouts = snap.per_client_layouts;
             self.config.profile.per_client_sizes = snap.per_client_sizes;
             self.config.profile.thumbnail_width = snap.thumbnail_width;
             self.config.profile.thumbnail_height = snap.thumbnail_height;
             self.config.profile.regions = snap.regions;
+            self.config.profile.regions_enabled = snap.regions_enabled;
+            self.config.profile.region_drag_docking = snap.region_drag_docking;
+            self.config.profile.login_thumbnail_x = snap.login_position.x;
+            self.config.profile.login_thumbnail_y = snap.login_position.y;
+            if self.editing_regions_on_screen {
+                self.set_region_edit_mode(true);
+            }
             let _ = self.config.save_profile();
             self.sync_thumbnails();
             self.state_dirty = true;
         }
     }
 
-    pub fn on_drag_start(&mut self, anchor_hwnd: isize) {
-        self.push_undo();
-        let mut pt = POINT { x: 0, y: 0 };
-        unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut pt); }
-
-        let mut group = HashSet::new();
-        group.insert(anchor_hwnd);
-        if self.selected_hwnds.contains(&anchor_hwnd) {
-            for &h in &self.selected_hwnds {
-                group.insert(h);
-            }
-        }
-        let mut initial_positions = HashMap::new();
-        for h in group {
-            if let Some(tw) = self.thumbnails.get(&h) {
-                initial_positions.insert(h, (tw.x, tw.y));
-            }
-        }
+    pub fn on_drag_start(&mut self, anchor_hwnd: isize, start_cursor: (i32, i32), single: bool) {
+        if !self.thumbnails.contains_key(&anchor_hwnd) { return; }
+        let prof = &self.config.profile;
+        // A dock is a persistent group, independent of the setting for dropping new
+        // clients into it. Alt explicitly picks one member instead of the group.
+        let dock_for = |c: &DiscoveredClient| {
+            if !prof.regions_enabled { return None; }
+            prof.regions.iter().find(|r| r.clients.contains(&c.title))
+        };
+        let group = self.clients.iter().find(|c| !single && c.hwnd == anchor_hwnd).and_then(dock_for);
+        let multi = !single && self.selected_hwnds.contains(&anchor_hwnd);
+        let initial_positions = self.clients.iter().filter_map(|c| {
+            let member = if let Some(reg) = group {
+                dock_for(c).is_some_and(|r| r.id == reg.id)
+            } else {
+                c.hwnd == anchor_hwnd || (multi && self.selected_hwnds.contains(&c.hwnd) && dock_for(c).is_none())
+            };
+            let tw = self.thumbnails.get(&c.hwnd)?;
+            member.then_some((c.hwnd, (tw.x, tw.y)))
+        }).collect();
         self.drag = Some(DragSession {
             anchor_hwnd,
-            start_cursor: (pt.x, pt.y),
+            start_cursor,
             initial_positions,
             hover_region_id: None,
+            moving_region: group.map(|r| RegionDrag {
+                id: r.id.clone(),
+                origin: PointI32 { x: r.x, y: r.y },
+                target: PointI32 { x: r.x, y: r.y },
+                width: r.width,
+                height: r.height,
+            }),
+            single,
         });
     }
 
@@ -832,12 +877,14 @@ impl AppManager {
         let raw_dy = cy - drag.start_cursor.1;
         let shift_held = unsafe { (GetKeyState(VK_SHIFT as i32) as u16 & 0x8000) != 0 };
 
-        let (anchor_ix, anchor_iy) = drag.initial_positions.get(&drag.anchor_hwnd).copied().unwrap_or((0, 0));
-        let (anchor_w, anchor_h) = self
-            .thumbnails
-            .get(&drag.anchor_hwnd)
-            .map(|t| (t.width, t.height))
-            .unwrap_or((256, 144));
+        // Snap the outer edges, never an inner tile of a dock.
+        let (anchor_ix, anchor_iy, anchor_w, anchor_h) = if let Some(reg) = &drag.moving_region {
+            (reg.origin.x, reg.origin.y, reg.width, reg.height)
+        } else {
+            let Some(&(x, y)) = drag.initial_positions.get(&drag.anchor_hwnd) else { return };
+            let Some(tw) = self.thumbnails.get(&drag.anchor_hwnd) else { return };
+            (x, y, tw.width, tw.height)
+        };
 
         let mut target_x = anchor_ix + raw_dx;
         let mut target_y = anchor_iy + raw_dy;
@@ -887,7 +934,14 @@ impl AppManager {
 
         // Detect drag-docking hover over any configured Region
         drag.hover_region_id = None;
-        if self.config.profile.regions_enabled && self.config.profile.region_drag_docking {
+        if let Some(reg) = &mut drag.moving_region {
+            reg.target = PointI32 { x: target_x, y: target_y };
+            if let Some(editor) = self.region_windows.iter().find(|rw| rw.id == reg.id) {
+                unsafe {
+                    SetWindowPos(editor.hwnd, 0, target_x, target_y, 0, 0, SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOSIZE);
+                }
+            }
+        } else if self.config.profile.regions_enabled && self.config.profile.region_drag_docking {
             let center_x = target_x + anchor_w / 2;
             let center_y = target_y + anchor_h / 2;
             for reg in &self.config.profile.regions {
@@ -916,8 +970,18 @@ impl AppManager {
     pub fn on_drag_end(&mut self) {
         let Some(drag) = self.drag.take() else { return };
 
-        // Dock into region if released over one
-        if let Some(reg_id) = drag.hover_region_id {
+        // No layout mutation until release: one undo snapshot and one disk write per drag.
+        if let Some(reg) = &drag.moving_region {
+            if reg.origin == reg.target { return; }
+        }
+        self.push_undo();
+        if let Some(moved) = drag.moving_region {
+            // Move only the container, preserving order, offline members and fallback layouts.
+            if let Some(reg) = self.config.profile.regions.iter_mut().find(|r| r.id == moved.id) {
+                reg.x = moved.target.x;
+                reg.y = moved.target.y;
+            }
+        } else if let Some(reg_id) = drag.hover_region_id {
             for &h in drag.initial_positions.keys() {
                 if let Some(title) = self.clients.iter().find(|c| c.hwnd == h).map(|c| c.title.clone()) {
                     for r in &mut self.config.profile.regions {
@@ -929,8 +993,8 @@ impl AppManager {
                 }
             }
         } else {
-            // If drag-docking is enabled and thumbnail was dropped outside all regions, undock it cleanly
-            if self.config.profile.regions_enabled && self.config.profile.region_drag_docking {
+            // Alt permits undocking even if dropping into another dock is disabled.
+            if self.config.profile.regions_enabled && (drag.single || self.config.profile.region_drag_docking) {
                 for &h in drag.initial_positions.keys() {
                     if let Some(title) = self.clients.iter().find(|c| c.hwnd == h).map(|c| c.title.clone()) {
                         for r in &mut self.config.profile.regions {
@@ -946,7 +1010,8 @@ impl AppManager {
                     self.thumbnails.get(&h),
                 ) {
                     if c.is_login {
-                        self.config.profile.login_thumbnail_x = tw.x;
+                        let index = self.clients.iter().position(|cl| cl.hwnd == h).unwrap_or(0);
+                        self.config.profile.login_thumbnail_x = tw.x - index as i32 * 24;
                         self.config.profile.login_thumbnail_y = tw.y;
                     } else if self.config.profile.per_client_layout && !self.last_active_client_title.is_empty() {
                         self.config
@@ -1004,8 +1069,8 @@ impl AppManager {
             }
             CMD_MOVE => {
                 if let Some(tw) = self.thumbnails.get(&hwnd) {
-                    tw.begin_interactive_move();
-                    self.on_drag_start(hwnd);
+                    let start = tw.begin_interactive_move();
+                    self.on_drag_start(hwnd, start, false);
                 }
             }
             CMD_RESIZE_INDIVIDUAL_UP | CMD_RESIZE_INDIVIDUAL_DOWN => {
@@ -1129,7 +1194,11 @@ impl AppManager {
     pub fn on_region_window_moved(&mut self, reg_hwnd: HWND) {
         if let Some(rw) = self.region_windows.iter().find(|r| r.hwnd == reg_hwnd) {
             let (x, y, w, h) = rw.current_rect();
-            if let Some(cfg) = self.config.profile.regions.iter_mut().find(|r| r.id == rw.id) {
+            if let Some(idx) = self.config.profile.regions.iter().position(|r| r.id == rw.id) {
+                let old = &self.config.profile.regions[idx];
+                if (old.x, old.y, old.width, old.height) == (x, y, w, h) { return; }
+                self.push_undo();
+                let cfg = &mut self.config.profile.regions[idx];
                 cfg.x = x;
                 cfg.y = y;
                 cfg.width = w;
@@ -1215,6 +1284,7 @@ impl AppManager {
             combat_events: self.combat.recent_events(),
             all_thumbnails_hidden: self.all_thumbnails_hidden,
             editing_regions_on_screen: self.editing_regions_on_screen,
+            can_undo_layout: !self.undo_stack.is_empty(),
         }
     }
 
@@ -1429,10 +1499,17 @@ impl AppManager {
                 self.state_dirty = true;
                 Ok(json!({ "ok": true }))
             }
+            "undoLayout" => {
+                let available = !self.undo_stack.is_empty();
+                self.undo();
+                Ok(json!({ "ok": available }))
+            }
             "saveRegions" => {
-                if let Some(regs_val) = payload.get("regions") {
-                    let regs: Vec<RegionConfig> =
-                        serde_json::from_value(regs_val.clone()).map_err(|e| e.to_string())?;
+                let regions = payload.get("regions").cloned().map(serde_json::from_value::<Vec<RegionConfig>>)
+                    .transpose().map_err(|e| e.to_string())?;
+                self.drag = None;
+                self.push_undo();
+                if let Some(regs) = regions {
                     self.config.profile.regions = regs;
                 }
                 if let Some(en) = payload.get("regionsEnabled").and_then(|v| v.as_bool()) {
@@ -1579,4 +1656,122 @@ pub fn compute_region_tile_rect(
     let cx = reg.x + (col as i32) * (cell_w + gap);
     let cy = reg.y + (row as i32) * (cell_h + gap);
     (cx, cy, cell_w, cell_h)
+}
+
+#[cfg(test)]
+mod dock_tests {
+    use super::*;
+
+    // Exercise the actual thumbnail windows and profile writer, without showing windows,
+    // registering hotkeys, scanning live clients or touching a user's profile.
+    fn with_docks(name: &str, test: impl FnOnce(&mut AppManager)) {
+        let root = std::env::temp_dir().join(format!("eveo-docks-{name}-{}", std::process::id()));
+        std::fs::create_dir(&root).unwrap();
+        let mut manager = AppManager::with_config(0, ConfigStore::open_in(root.clone()));
+        manager.all_thumbnails_hidden = true;
+        let p = &mut manager.config.profile;
+        p.compatibility_mode = true;
+        p.snap_enabled = false;
+        p.regions_enabled = true;
+        p.region_drag_docking = true;
+        p.disabled_thumbnails = vec!["Hidden".into()];
+        p.regions = vec![
+            RegionConfig {
+                id: "one".into(), name: "One".into(), x: 100, y: 200, width: 404, height: 112,
+                clients: vec!["A".into(), "Hidden".into(), "B".into(), "Offline".into()],
+            },
+            RegionConfig {
+                id: "two".into(), name: "Two".into(), x: -700, y: -200, width: 500, height: 200,
+                clients: vec!["C".into()],
+            },
+        ];
+        for (idx, title) in ["A", "B", "C", "Hidden", "Free", "Free2"].iter().enumerate() {
+            manager.clients.push(DiscoveredClient {
+                hwnd: idx as isize + 1, title: title.to_string(), pid: 0, process_name: String::new(),
+                character_name: String::new(), is_eve: false, is_login: false, account_id: None,
+                active: false, minimized: false, window_rect: (0, 0, 0, 0),
+            });
+        }
+        manager.sync_thumbnails();
+        test(&mut manager);
+        drop(manager);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    fn pos(manager: &AppManager, hwnd: HWND) -> (i32, i32) {
+        let thumb = &manager.thumbnails[&hwnd];
+        (thumb.x, thumb.y)
+    }
+
+    #[test]
+    fn drag_second_member_over_another_dock_keeps_layout_and_persists_one_undo() {
+        with_docks("group", |m| {
+            let original = m.config.profile.regions[0].clone();
+            assert_eq!(pos(m, 2), (304, 200));
+            m.selected_hwnds.extend([2, 5]);
+            let free = pos(m, 5);
+            m.on_drag_start(2, (350, 220), false);
+            m.on_drag_move(-450, -180);
+            m.sync_thumbnails(); // timer refresh during the drag
+            assert_eq!(pos(m, 1), (-700, -200));
+            assert_eq!(pos(m, 2), (-496, -200));
+            assert_eq!(pos(m, 5), free);
+            assert!(m.drag.as_ref().unwrap().hover_region_id.is_none());
+            m.on_drag_end();
+            assert_eq!(pos(m, 2), (-496, -200));
+            let saved = m.config.load_profile(&m.config.profile.name);
+            assert_eq!((saved.regions[0].x, saved.regions[0].y), (-700, -200));
+            assert_eq!(saved.regions[0].clients, original.clients);
+            assert_eq!(saved.regions[1].clients, ["C"]);
+            assert!(saved.flat_layout.is_empty());
+            assert!(m.build_snapshot().can_undo_layout);
+            assert_eq!(m.handle_command("undoLayout", &json!({})).unwrap()["ok"], true);
+            assert_eq!(pos(m, 1), (100, 200));
+            assert_eq!(pos(m, 2), (304, 200));
+            assert!(!m.build_snapshot().can_undo_layout);
+        });
+    }
+
+    #[test]
+    fn alt_moves_one_member_and_group_drag_does_not_require_drag_docking() {
+        with_docks("single", |m| {
+            m.selected_hwnds.extend([1, 2]);
+            m.on_drag_start(1, (100, 200), true);
+            m.on_drag_move(-650, -180);
+            m.on_drag_end();
+            assert_eq!(m.config.profile.regions[1].clients, ["C", "A"]);
+            assert_eq!(m.config.profile.regions[0].clients, ["Hidden", "B", "Offline"]);
+            m.on_context_cmd(1, CMD_UNDO);
+            m.config.profile.region_drag_docking = false;
+            m.on_drag_start(1, (100, 200), false);
+            m.on_drag_move(250, 290);
+            m.on_drag_end();
+            assert_eq!(pos(m, 2), (454, 290));
+            m.on_drag_start(1, (250, 290), true);
+            m.on_drag_move(-80, 70);
+            m.on_drag_end();
+            assert_eq!(pos(m, 1), (-80, 70));
+            assert_eq!(pos(m, 2), (250, 290));
+        });
+    }
+
+    #[test]
+    fn save_regions_undo_and_free_multiselect_do_not_break_docked_groups() {
+        with_docks("ui", |m| {
+            m.handle_command("saveRegions", &json!({
+                "regions": [], "regionsEnabled": false, "regionDragDocking": false
+            })).unwrap();
+            assert!(m.config.profile.regions.is_empty());
+            m.undo();
+            assert!(m.config.profile.regions_enabled && m.config.profile.region_drag_docking);
+            assert_eq!(pos(m, 1), (100, 200));
+            let old = pos(m, 6);
+            m.selected_hwnds.extend([1, 5, 6]);
+            m.on_drag_start(5, (0, 0), false);
+            m.on_drag_move(150, 230);
+            m.on_drag_end();
+            assert_eq!(pos(m, 6), (old.0 + 150, old.1 + 230));
+            assert_eq!(pos(m, 1), (100, 200));
+        });
+    }
 }

@@ -2,12 +2,12 @@
 
 > **纯 Rust 原生单文件 EVE Online 多开实时预览、瞬时热键轮换与战术增强工具（Windows 10 / 11 x64）**
 >
-> **Author**: `black meow cat` · **Version**: `v1.0.12` · **License**: `WTFPL`
+> **Author**: `black meow cat` · **Version**: `v1.1.0` · **License**: `WTFPL`
 
-[![Version](https://img.shields.io/badge/version-v1.0.12-38bdf8?style=flat-square)](https://github.com/gcasdfghjkl/EVE-O-Next/releases)
+[![Version](https://img.shields.io/badge/version-v1.1.0-38bdf8?style=flat-square)](https://github.com/gcasdfghjkl/EVE-O-Next/releases)
 [![Engine](https://img.shields.io/badge/engine-100%25%20Pure%20Rust%20x64-f97316?style=flat-square)](https://www.rust-lang.org/)
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%20%2F%2011%20x64-0ea5e9?style=flat-square)](#快速上手-quick-start)
-[![Footprint](https://img.shields.io/badge/single--file-~1.47%20MB%20EXE-10b981?style=flat-square)](#性能与资源指标实测)
+[![Footprint](https://img.shields.io/badge/single--file-~1.59%20MB%20EXE-10b981?style=flat-square)](#性能与资源指标实测)
 [![License](https://img.shields.io/badge/license-WTFPL-a855f7?style=flat-square)](./LICENSE)
 
 ---
@@ -18,7 +18,7 @@
 
 针对高分辨率多显示器（如 `2K + 4K` 混排无边框全屏）与重度多开场景下的切窗延迟、内存驻留与本地日志膨胀痛点，**EVE-O Next** 彻底摒弃了传统的 `.NET` / `Avalonia` / `SkiaSharp` / `WPF` / `WinForms` 图形框架与 `SQLite` 数据库落盘机制：
 
-- **真正单文件便携（`~1.44 MB` 单个 `.exe`）**：**零 `.NET` 运行时依赖**、零外挂散落 DLL。内置网页界面、高清多尺寸图标与 `287 KB` 纯 Rust 原生 DX11/Wwise 伴生模块（仅在开启限帧或单音效静音时按需哈希释放，关闭时**零释放、零注入**）。
+- **真正单文件便携（`~1.59 MB` 单个 `.exe`）**：**零 `.NET` 运行时依赖**、零外挂散落 DLL。内置网页界面、高清多尺寸图标与 `292 KB` 纯 Rust 原生 DX11/Wwise 伴生模块（仅在开启限帧或单音效静音时按需哈希释放，关闭时**零释放、零注入**）。
 - **托盘挂机零浏览器内存**：打开设置时按需挂载系统内置 `Edge WebView2`；**一旦关闭设置窗口收起到系统托盘，所有 `msedgewebview2.exe` 渲染子进程立即 100% 销毁归零（`~300 MB → 0 MB`）**，仅留 `~2 MB`（7 开实时缩略图下仅 `~10.8 MB`）纯原生 Win32/DWM 引擎静默运行。
 - **零 SQLite 磁盘膨胀（`380+ MB → 0 MB`）**：纯内存流式增量追踪 EVE 本地战斗与聊天日志（句柄常驻化，实测吞吐 `600,000+ 行/秒`），告别上百兆 `Combat.sqlite` 反复全表扫描占满单核 CPU。
 
@@ -33,8 +33,10 @@
 - **智能账号关联**：自动将尚未进游戏的 EVE 登录器窗口按账号与角色绑定纳入轮换队列，从浏览器/聊天软件切回时优先回到刚驾驶的舰船。
 
 ### 2. 原生 DWM 硬件合成缩略图与多屏停靠区 (Regions)
-- **零拷贝 DWM 实时预览**：支持自由缩放、透明度调节、宽高比锁定（黑边居中）、9 宫格悬停放大（Hover Zoom）、磁性边缘吸附（按住 `Shift` 临时绕过）、`Ctrl` 多选编组拖拽与单步撤销（Undo），并提供 `PrintWindow` 兼容捕获模式。
-- **多客户端停靠区自动网格平铺**：内置多显示器（含负坐标副屏）可视化画布编辑器与屏幕实景编辑框；当多个客户端拖入同一停靠区（Region）时，自动按目标宽高比计算无重叠网格平铺布局。
+- **整组移动**：打开「缩略图 → 停靠区」，选择「全部在线 EVE」或已有轮换组，点「一键编组」。也可以新建空组再勾选成员。已分组的窗口会移入新组，不会修改热键轮换顺序。
+- **右键拖动组内任一缩略图**即可移动整组，松手保存。跨屏移动、经过另一组都不会改变成员。按住 `Shift` 临时绕过吸附；按住 `Alt` 再右拖可单独移出窗口，开启「拖入编组」后还可拖入其他组。
+- **布局微调与撤销**：在多屏画布上拖动编号色块或四角，或在屏幕上编辑。支持负坐标副屏。设置页和右键菜单共用最近 25 步布局撤销，切换配置时清空。
+- **零拷贝 DWM 实时预览**：支持自由缩放、透明度、宽高比锁定、九宫格悬停放大、停靠区自动网格平铺和 `PrintWindow` 兼容捕获模式。
 - **无漂移窗口位置记忆**：统一屏幕坐标系记忆与还原各角色游戏窗口位置及最大化状态，杜绝多次切窗后游戏窗口逐次下移；支持一键最小化非活跃客户端并豁免优先客户端（Priority Clients）。
 
 ### 3. 单文件内置 Robin 引擎 & 零注入 WASAPI 后台音量控制
@@ -46,14 +48,15 @@
 ### 4. 零 SQLite 实时战斗遥测 HUD（原生中英双语日志）
 - 原生支持**简体中文与英文** EVE 客户端 `Gamelogs` 与 `Local/本地` `Chatlogs`（涵盖伤害命中、远程护盾/装甲维修、过门/离站/频道星系切换与赏金结算）。
 - 缩略图使用逐像素透明合成与圆角描边，显示**承伤 DPS、输出 DPS、遥修速率、当前星系与最新伤害事件**；受击时支持渐变或闪烁警报。
-- 在「预览与标题 → 缩略图文字」里可分别开关标题、星系和战斗文字，独立调整字体、字号、粗体、颜色、描边、九宫格位置和 X/Y 偏移。描边宽度设为 0 即可关闭。标题随当前配置保存，星系和战斗文字各自全局保存；隐藏战斗文字不会关闭日志跟踪或受击警报。
+- 在「缩略图 → 文字」里可分别开关标题、星系和战斗文字，独立调整字体、字号、粗体、颜色、描边、九宫格位置和 X/Y 偏移。描边宽度设为 0 即可关闭。标题随当前配置保存，星系和战斗文字各自全局保存；隐藏战斗文字不会关闭日志跟踪或受击警报。
 - 「高清文字（4× 采样）」默认开启，三组文字都按横纵各 4 倍绘制后缩回原尺寸，单独增强细笔画对比度。关闭可切回原版。设置页仅模拟布局，请在实际缩略图上比较效果；192×108、11 磅时建议先试 1 像素描边。
 - 点击字体名称右侧的下拉箭头，搜索 Windows 已安装字体并比较字样。当前字体和常用字体排在前面，支持方向键、Enter 选用、Esc 取消；仍可直接输入字体名。安装新字体后重新打开选择器即可刷新列表。
 - 点击「对齐到标题」只复制标题的位置和偏移，不改变字体和颜色。同一位置从上到下按标题、星系、战斗数据排列。旧版共用的字体、字号与描边会自动复制给星系，原先跟随战斗的星系会保留升级时的位置，之后可独立调整。
-- 星系名称按日志原文显示。建议在「战斗增强」中选择 `Documents\EVE\logs`，同时读取游戏日志和本地频道；也可单独选择 `Gamelogs` 或 `Chatlogs`。每个角色按事件时间更新，同秒优先采用本地频道确认，普通跃迁不会更改星系。
+- 星系名称按日志原文显示。建议在「运行 → 日志与警报」中选择 `Documents\EVE\logs`，同时读取游戏日志和本地频道；也可单独选择 `Gamelogs` 或 `Chatlogs`。每个角色按事件时间更新，同秒优先采用本地频道确认，普通跃迁不会更改星系。
 
-### 5. 全新战术指挥 WebView2 界面与一键旧配置迁移
-- 内置 **简体中文 / English** 一键切换、**4 套视觉主题**（战术钢蓝 `Tactical` / 黑曜 OLED `Obsidian` / 极光星云 `Aurora` / 明晰昼间 `Light`）、`Ctrl+K` 全局命令面板与自定义右键菜单排序。
+### 5. 配置界面与旧配置迁移
+- 顶部按「总览、窗口、缩略图、热键、运行、设置」分区。总览中可以聚焦窗口、查看星系和战斗数据、调整常用开关。按 `Ctrl+K` 搜索「字体」「编组」等关键词直接跳转。
+- 内置 **简体中文 / English** 一键切换、**4 套视觉主题**（星港夜蓝 `Tactical` / 黑曜 OLED `Obsidian` / 极光星云 `Aurora` / 明晰昼间 `Light`）与自定义右键菜单排序。
 - 缩略图上单击右键打开菜单，按住右键拖动可移动缩略图，`Shift + 右键` 切换多选。主菜单和子菜单按所选菜单主题配色；开启 Windows 高对比度时使用系统菜单。
 - **一键导入原版配置**：自动解析并迁入原版 `EVE-O Preview` 目录下的 `Profiles\*\EVE-O Preview.json` 与全局设置（完整保留角色缩略图布局、客户端窗口坐标、轮换分组、快捷键与字体配色）。
 
@@ -83,7 +86,7 @@
    - 先退出旧版 `EVE-O Preview.exe`（避免全局快捷键或命名管道冲突）。
    - 双击运行 `eve-o-next.exe`。若开启了“启动最小化到托盘”，**单击或双击右下角系统托盘图标**（Windows 11 首次运行可能收在任务栏 `^` 隐藏图标托盘中，可直接拖出固定到任务栏）即可呼出设置界面；也可使用命令行 `eve-o-next.exe --no-tray-start` 强制首屏打开界面。
    - 若 BitDock 刷新后图标消失，再次双击同一路径的 `eve-o-next.exe` 即可重新注册托盘图标并打开设置，不会启动第二个常驻实例。更新版本时，请先在设置界面点击「退出」，再启动新版。
-4. **（可选）一键导入旧版配置**：在左侧 **「配置与外观」→「一键导入旧版 EVE-O Preview 配置」** 中填入原有 `EVE-O Preview` 目录路径，点击 **立即导入配置** 即可无缝接力原有布局与热键分组。
+4. **（可选）导入旧版配置**：在 **「设置 → 配置管理」** 中填入原有 `EVE-O Preview` 目录路径，点击 **立即导入配置**。从 EVE-O Next 升级无需重新导入。
 
 ---
 
@@ -120,7 +123,8 @@ cargo build --release
 EVE-O-Next/
 ├── rust/                # 纯 Rust 原生主程序（Win32/DWM 缩略图、双缓冲 HUD、热键线程、WASAPI、内存日志引擎、COFF 图标嵌入）
 ├── robin-rs/            # 零第三方依赖纯 Rust x64 伴生 DLL（DX11 Present/Present1 限帧 & Wwise 原子跳板静音）
-├── ui/index.html        # 单文件离线零外链 WebView2 战术指挥前端（中英双语、4 主题、8 大工作区）
+├── ui/                  # WebView2 离线界面及内嵌背景（中英双语、4 主题、6 分区 16 页）
+├── tests/workspace.py   # Windows 下用 Python 3 和 Edge 运行离线页面回归测试
 ├── CONTRACT.md          # 前后端 JSON RPC、配置文件 Schema 与 Robin 命名管道二进制协议规范
 ├── build_release.ps1    # 一键构建、测试与自检打包脚本
 └── LICENSE              # WTFPL 许可证
@@ -156,12 +160,13 @@ EVE-O-Next/
 
 ## English Summary
 
-**EVE-O Next (`v1.0.12`)** by **`black meow cat`** is a clean-room, **100% pure native Rust (`x86_64`)** single-file (`~1.5 MB`) multi-client preview manager and instant hotkey switcher for *EVE Online* on Windows 10/11:
+**EVE-O Next (`v1.1.0`)** by **`black meow cat`** is a clean-room, **100% pure native Rust (`x86_64`)** single-file multi-client preview manager and instant hotkey switcher for *EVE Online* on Windows 10/11:
 
 - **Zero `.NET` runtime, zero loose DLLs, zero SQLite disk bloat (`0 MB`), and zero idle WebView2 RAM** (`msedgewebview2.exe` processes completely terminate when closed to the system tray, leaving `~2 MB` idle / `~10.8 MB` with 7 live DWM thumbnails).
 - **Deterministic multi-monitor borderless-fullscreen hotkey cycling** with burst queue coalescing, `< 0.3 ms` synchronous active-border repainting, dedicated low-level keyboard/mouse hook thread, and full mouse middle/side button support.
-- **Built-in `287 KB` pure-Rust Robin companion module** (lazy on-demand extraction for 3-tier DX11 FPS limiting & zero-exception atomic trampoline Wwise selective audio muting) + **100% zero-injection WASAPI background client volume muting/attenuation**.
-- **Bilingual (`zh-CN` / `en`) Tactical WebView2 UI** with 4 themes, interactive multi-monitor Region docking & auto-grid tiling, `600k+ lines/s` in-memory CN/EN combat telemetry HUD, and **1-click legacy `EVE-O Preview` profile importer**.
+- **Built-in `292 KB` pure-Rust Robin companion module** (lazy on-demand extraction for 3-tier DX11 FPS limiting & zero-exception atomic trampoline Wwise selective audio muting) + **100% zero-injection WASAPI background client volume muting/attenuation**.
+- **Thumbnails → Docks**: pick all online EVE windows or a cycle group and select **Group now**. Right-drag any member to move the entire dock. Hold Shift to bypass snapping, or Alt before dragging to move just one window. The layout editor and context menu share 25 undo steps.
+- **Bilingual (`zh-CN` / `en`) WebView2 UI** with 6 sections, 4 themes, Ctrl+K search, in-memory combat telemetry HUD, and **1-click legacy `EVE-O Preview` profile importer**.
 - **Credits**: Inspired by the classic open-source **EVE-O Preview** project — special thanks to **StinkRay**, **Phrynohyas Tig-Rah**, **Makari Aeron**, **CCP FoxFour**, and **Aura Asuna** ([EveOPlus/eve-o-preview](https://github.com/EveOPlus/eve-o-preview)). Licensed under **[WTFPL](./LICENSE)**.
 
 *Fly safe in New Eden. o7 — black meow cat*
