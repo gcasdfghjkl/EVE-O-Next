@@ -6,6 +6,9 @@ use serde_json::Value;
 
 use crate::win32_util::{atomic_write_string, detect_eve_logs_dir, exe_dir, normalize_hex_color};
 
+mod dock_order;
+pub(crate) use dock_order::project_order;
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GlobalSettings {
@@ -300,6 +303,8 @@ pub struct CycleGroupConfig {
 pub struct RegionConfig {
     pub id: String,
     pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_cycle_id: Option<String>,
     pub x: i32,
     pub y: i32,
     pub width: i32,
@@ -416,6 +421,8 @@ pub struct ProfileConfig {
     #[serde(default)]
     pub regions: Vec<RegionConfig>,
     #[serde(default)]
+    pub dock_order: Vec<String>,
+    #[serde(default)]
     pub preview_apps: Vec<String>,
     #[serde(default)]
     pub disabled_thumbnails: Vec<String>,
@@ -512,6 +519,7 @@ impl Default for ProfileConfig {
             regions_enabled: true,
             region_drag_docking: true,
             regions: Vec::new(),
+            dock_order: Vec::new(),
             preview_apps: Vec::new(),
             disabled_thumbnails: Vec::new(),
             priority_clients: Vec::new(),
@@ -625,6 +633,7 @@ impl ConfigStore {
         if let Ok(text) = std::fs::read_to_string(&path) {
             if let Ok(mut p) = serde_json::from_str::<ProfileConfig>(&text) {
                 p.name = name.to_string();
+                p.initialize_dock_order();
                 return p;
             }
         }
@@ -770,6 +779,9 @@ impl ConfigStore {
         updated.thumbnail_height = updated.thumbnail_height.clamp(48, 1080);
         updated.opacity = updated.opacity.clamp(0.1, 1.0);
         updated.thumbnail_refresh_ms = updated.thumbnail_refresh_ms.clamp(50, 5000);
+        if patch.get("cycleGroups").is_some() {
+            updated.sync_cycle_order(&self.profile.cycle_groups);
+        }
         self.profile = updated;
         self.save_profile().map_err(|e| e.to_string())
     }
@@ -1187,7 +1199,7 @@ pub fn parse_legacy_profile_value(name: &str, v: &Value) -> ProfileConfig {
             let y = loc.map(|l| l.y).or_else(|| r.get("Y").and_then(|n| n.as_i64()).map(|n| n as i32)).unwrap_or(100);
             let width = sz.map(|s| s.width).or_else(|| r.get("Width").and_then(|n| n.as_i64()).map(|n| n as i32)).unwrap_or(p.thumbnail_width);
             let height = sz.map(|s| s.height).or_else(|| r.get("Height").and_then(|n| n.as_i64()).map(|n| n as i32)).unwrap_or(p.thumbnail_height);
-            p.regions.push(RegionConfig { id, name, x, y, width, height, clients: Vec::new() });
+            p.regions.push(RegionConfig { id, name, source_cycle_id: None, x, y, width, height, clients: Vec::new() });
         }
     }
     if let Some(map) = v.get("ClientRegionAssignments").and_then(|x| x.as_object()) {

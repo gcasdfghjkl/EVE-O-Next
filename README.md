@@ -2,9 +2,9 @@
 
 > **纯 Rust 原生单文件 EVE Online 多开实时预览、瞬时热键轮换与战术增强工具（Windows 10 / 11 x64）**
 >
-> **Author**: `black meow cat` · **Version**: `v1.1.0` · **License**: `WTFPL`
+> **Author**: `black meow cat` · **Version**: `v1.1.1` · **License**: `WTFPL`
 
-[![Version](https://img.shields.io/badge/version-v1.1.0-38bdf8?style=flat-square)](https://github.com/gcasdfghjkl/EVE-O-Next/releases)
+[![Version](https://img.shields.io/badge/version-v1.1.1-38bdf8?style=flat-square)](https://github.com/gcasdfghjkl/EVE-O-Next/releases)
 [![Engine](https://img.shields.io/badge/engine-100%25%20Pure%20Rust%20x64-f97316?style=flat-square)](https://www.rust-lang.org/)
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%20%2F%2011%20x64-0ea5e9?style=flat-square)](#快速上手-quick-start)
 [![Footprint](https://img.shields.io/badge/single--file-~1.59%20MB%20EXE-10b981?style=flat-square)](#性能与资源指标实测)
@@ -33,8 +33,9 @@
 - **智能账号关联**：自动将尚未进游戏的 EVE 登录器窗口按账号与角色绑定纳入轮换队列，从浏览器/聊天软件切回时优先回到刚驾驶的舰船。
 
 ### 2. 原生 DWM 硬件合成缩略图与多屏停靠区 (Regions)
-- **整组移动**：打开「缩略图 → 停靠区」，选择「全部在线 EVE」或已有轮换组，点「一键编组」。也可以新建空组再勾选成员。已分组的窗口会移入新组，不会修改热键轮换顺序。
-- **右键拖动组内任一缩略图**即可移动整组，松手保存。跨屏移动、经过另一组都不会改变成员。按住 `Shift` 临时绕过吸附；按住 `Alt` 再右拖可单独移出窗口，开启「拖入编组」后还可拖入其他组。
+- **一键编组**：在「缩略图 → 停靠区」选「全部在线 EVE」或指定轮换组，先看编号，再点「一键编组」。首次读取旧配置时优先采用轮换预设，新增未排序窗口排在最后。重复编组同一批窗口会保留停靠位置和尺寸。
+- **整组移动与单窗归位**：右拖组内任一缩略图移动整组，按 `Shift` 暂停吸附。`Alt` + 右拖到组外可移出一个窗口。开启「拖入编组」后，普通右拖回组按原序归位；想指定位置则按住 `Alt` 再右拖，看到目标格绿色边框和插入序号后松手，其余窗口依次让位。
+- **同步排序**：可拖动「窗口 → 窗口列表」的行，或在停靠组、热键轮换组里拖动或点箭头。排序只调整共有成员，不会添加热键组成员。多个预设重叠时，全部在线按首次收录该窗口的预设排序；指定轮换组则跟随该组。
 - **布局微调与撤销**：在多屏画布上拖动编号色块或四角，或在屏幕上编辑。支持负坐标副屏。设置页和右键菜单共用最近 25 步布局撤销，切换配置时清空。
 - **零拷贝 DWM 实时预览**：支持自由缩放、透明度、宽高比锁定、九宫格悬停放大、停靠区自动网格平铺和 `PrintWindow` 兼容捕获模式。
 - **无漂移窗口位置记忆**：统一屏幕坐标系记忆与还原各角色游戏窗口位置及最大化状态，杜绝多次切窗后游戏窗口逐次下移；支持一键最小化非活跃客户端并豁免优先客户端（Priority Clients）。
@@ -160,7 +161,7 @@ EVE-O-Next/
 
 ## English Summary
 
-**EVE-O Next (`v1.1.0`)** by **`black meow cat`** is a clean-room, **100% pure native Rust (`x86_64`)** single-file multi-client preview manager and instant hotkey switcher for *EVE Online* on Windows 10/11:
+**EVE-O Next (`v1.1.1`)** by **`black meow cat`** is a clean-room, **100% pure native Rust (`x86_64`)** single-file multi-client preview manager and instant hotkey switcher for *EVE Online* on Windows 10/11:
 
 - **Zero `.NET` runtime, zero loose DLLs, zero SQLite disk bloat (`0 MB`), and zero idle WebView2 RAM** (`msedgewebview2.exe` processes completely terminate when closed to the system tray, leaving `~2 MB` idle / `~10.8 MB` with 7 live DWM thumbnails).
 - **Deterministic multi-monitor borderless-fullscreen hotkey cycling** with burst queue coalescing, `< 0.3 ms` synchronous active-border repainting, dedicated low-level keyboard/mouse hook thread, and full mouse middle/side button support.

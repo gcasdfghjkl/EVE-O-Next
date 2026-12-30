@@ -1097,6 +1097,11 @@ table.data-table tr:hover td { background: var(--bg-hover); }
 .roster-entry + .roster-entry { border-top:1px solid var(--border-subtle); }
 .roster-entry:hover { background:var(--bg-hover); }
 .roster-entry.current { background:var(--accent-soft); box-shadow:inset 3px 0 var(--accent); }
+.roster-entry.drag-over { box-shadow:inset 0 0 0 2px var(--accent); background:var(--accent-soft); }
+.roster-entry.dragging { opacity:.45; }
+.roster-id { cursor:grab; }
+.roster-id img { pointer-events:none; }
+.roster-rank { display:grid; justify-items:center; gap:2px; color:var(--accent); font:600 11px var(--font-mono); }
 .roster-entry > *, .roster-id > div:last-child, .process-row > div { min-width:0; }
 .roster-entry strong, .process-row strong { font-size:13.5px; font-weight:600; }
 .roster-entry small, .process-row small { display:block; font-size:11.5px; color:var(--text-muted); margin-top:3px; }
@@ -1340,9 +1345,18 @@ table.data-table tr:hover td { background: var(--bg-hover); }
 .inspector .input { min-width:0; }
 .dock-create { display:flex; gap:8px; margin:8px 0; }
 .dock-create :is(input,select) { flex:1; min-width:0; }
-.dock-members { max-height:226px; overflow:auto; }
-.dock-members label { display:flex; align-items:center; cursor:pointer; gap:8px; padding:9px 6px; border-top:1px solid var(--border-subtle); }
-.dock-members label:hover { background:var(--bg-hover); }
+.dock-members { max-height:265px; overflow:auto; }
+.dock-member,.dock-member label { display:flex; align-items:center; gap:7px; }
+.dock-member { padding:5px 4px; min-height:37px; border-top:1px solid var(--border-subtle); }
+.dock-member label { cursor:pointer; flex:1; min-width:0; }
+.dock-member[draggable] { cursor:grab; }
+.dock-member:hover,.dock-member.drag-over { background:var(--bg-hover); }
+.dock-member.drag-over { box-shadow:inset 0 0 0 2px var(--accent); }
+.dock-member.dragging { opacity:.45; }
+.dock-member b,.dock-sequence b { font:600 12px var(--font-mono); color:var(--accent); }
+.dock-sequence { display:flex; flex-wrap:wrap; gap:6px; margin:10px 0; }
+.dock-sequence span { display:flex; gap:6px; padding:4px 8px; border:1px solid var(--border-subtle); background:var(--bg-input); border-radius:6px; max-width:100%; font-size:12px; }
+.dock-sequence i { font-style:normal; white-space:nowrap; text-overflow:ellipsis; overflow:hidden; }
 .dock-members small { max-width:35%; margin-left:auto; }
 .dock-members input { width:15px; height:15px; flex:none; }
 .monitor-canvas-wrap { margin-top:12px; height:clamp(215px,35vh,510px); background:radial-gradient(circle,var(--border-strong) .7px,transparent 1px) 0 0/16px 16px,var(--bg-input); }
@@ -2629,7 +2643,7 @@ table.data-table tr:hover td { background: var(--bg-hover); }
       snapshot: {
         runtime: {
           engine: 'rust',
-          version: '1.1.0',
+          version: '1.1.1',
           pid: 18420,
           workingSetMb: 16.8,
           robinDllPresent: true,
@@ -2785,6 +2799,33 @@ table.data-table tr:hover td { background: var(--bg-hover); }
     }, 950);
   }
 
+  function demoSaveLayout(snap) {
+    const {name,regions,regionsEnabled,regionDragDocking,cycleGroups} = snap.profile;
+    DEMO.dockUndo ??= [];
+    DEMO.dockUndo.push(deepClone({ name,regions,regionsEnabled,regionDragDocking,dockOrder:dockOrder(snap.profile),
+      orders:cycleGroups.map(g=>[g.id,g.clients]) }));
+    if (DEMO.dockUndo.length > 25) DEMO.dockUndo.shift();
+    snap.canUndoLayout = true;
+  }
+
+  function demoSyncOrder(pr, changedDock) {
+    let order = dockOrder(pr);
+    if (changedDock) order = projectOrder(order,changedDock.clients);
+    const seen = new Set();
+    for (const g of pr.cycleGroups) {
+      const owned = g.clients.filter(n=>!seen.has(n) && seen.add(n));
+      if (changedDock) {
+        if (changedDock.sourceCycleId===g.id) g.clients = projectOrder(g.clients,changedDock.clients);
+        else if (!changedDock.sourceCycleId) g.clients = projectOrder(g.clients,changedDock.clients.filter(n=>owned.includes(n)));
+      } else for (const r of pr.regions) {
+        if (r.sourceCycleId===g.id) r.clients = projectOrder(r.clients,g.clients);
+        else if (!r.sourceCycleId) r.clients = projectOrder(r.clients,owned);
+      }
+      order = projectOrder(order,g.clients.filter(n=>owned.includes(n)));
+    }
+    pr.dockOrder = order;
+  }
+
   function handleDemoCommand(cmd, payload = {}) {
     const snap = DEMO.snapshot;
     let msg = null;
@@ -2898,24 +2939,43 @@ table.data-table tr:hover td { background: var(--bg-hover); }
         snap.profile.previewApps = (snap.profile.previewApps || []).filter(x => x !== payload.processName);
         demoSyncProfileBack();
         break;
+      case 'saveClientOrder': {
+        demoSaveLayout(snap);
+        const pr = snap.profile, {titles} = payload, seen = new Set();
+        pr.dockOrder = projectOrder([...new Set([...dockOrder(pr),...titles])],titles);
+        for (const r of pr.regions) r.clients = projectOrder(r.clients,titles);
+        for (const g of pr.cycleGroups) {
+          const linked = pr.regions.some(r=>r.sourceCycleId===g.id);
+          g.clients = projectOrder(g.clients,titles.filter(n=>linked || !seen.has(n)));
+          g.clients.forEach(n=>seen.add(n));
+        }
+        demoSyncProfileBack();
+        break;
+      }
       case 'saveCycleGroups':
+        if (payload.groups.some(g=>snap.profile.cycleGroups.some(old=>old.id===g.id && JSON.stringify(old.clients)!==JSON.stringify(g.clients)))) demoSaveLayout(snap);
         snap.profile.cycleGroups = deepClone(payload.groups || []);
+        demoSyncOrder(snap.profile);
         if (typeof payload.cycleLoginHotkey === 'string') snap.profile.cycleLoginHotkey = payload.cycleLoginHotkey;
         demoSyncProfileBack();
         break;
       case 'saveRegions':
-        DEMO.dockUndo ??= [];
-        DEMO.dockUndo.push({ name:snap.profile.name, regions:snap.profile.regions, regionsEnabled:snap.profile.regionsEnabled, regionDragDocking:snap.profile.regionDragDocking });
-        if (DEMO.dockUndo.length > 25) DEMO.dockUndo.shift();
-        snap.canUndoLayout = true;
+        demoSaveLayout(snap);
+        snap.profile.dockOrder = dockOrder(snap.profile);
         snap.profile.regions = deepClone(payload.regions || []);
+        snap.profile.dockOrder = dockOrder(snap.profile);
+        if (payload.reorderDockId) demoSyncOrder(snap.profile,snap.profile.regions.find(r=>r.id===payload.reorderDockId));
         if (typeof payload.regionsEnabled === 'boolean') snap.profile.regionsEnabled = payload.regionsEnabled;
         if (typeof payload.regionDragDocking === 'boolean') snap.profile.regionDragDocking = payload.regionDragDocking;
         demoSyncProfileBack();
         break;
       case 'undoLayout': {
         const previous = DEMO.dockUndo?.pop();
-        if (previous && previous.name === snap.profile.name) Object.assign(snap.profile,previous);
+        if (previous && previous.name === snap.profile.name) {
+          const {orders,...layout} = previous;
+          Object.assign(snap.profile,layout);
+          for (const g of snap.profile.cycleGroups) g.clients = projectOrder(g.clients,orders.find(([id])=>id===g.id)?.[1] || []);
+        }
         snap.canUndoLayout = !!DEMO.dockUndo?.length;
         demoSyncProfileBack();
         break;
@@ -3108,7 +3168,8 @@ table.data-table tr:hover td { background: var(--bg-hover); }
     const page = STORE.workspace;
     const data = [s.profile,s.global];
     if (page === 'external') data.push(s.runningApps);
-    if (page === 'regions') data.push(s.monitors,s.canUndoLayout,(s.clients || []).map(c => [c.title,c.isEve]));
+    if (page === 'fleet') data.push(s.canUndoLayout);
+    if (page === 'regions') data.push(s.monitors,s.canUndoLayout,(s.clients || []).map(c => [c.title,c.characterName,c.isEve]));
     if (['regions','deck'].includes(page)) data.push(s.editingRegionsOnScreen);
     if (['deck','fleet','hotkeys','labels','previews'].includes(page)) {
       data.push((s.clients || []).map(c => [c.hwnd,c.title,c.characterName,c.isEve,c.isLogin,c.active,c.skipped,c.priority,c.thumbnailHidden,c.solarSystem,c.robinHooked,c.portraitDataUrl?.length,
@@ -3303,7 +3364,7 @@ table.data-table tr:hover td { background: var(--bg-hover); }
     renderNavigation();
     const status = document.getElementById('status');
     status.innerHTML = `
-      <button data-ws="about" title="${tr('关于 EVE-O Next','About EVE-O Next')}"><i class="dot"></i>v${esc(s.runtime?.version || '1.1.0')}</button>
+      <button data-ws="about" title="${tr('关于 EVE-O Next','About EVE-O Next')}"><i class="dot"></i>v${esc(s.runtime?.version || '1.1.1')}</button>
       ${!HAS_WEBVIEW ? `<span class="badge demo-badge">${esc(t('demoMode'))}</span>` : ''}
       <span class="stat" id="tbRam"></span><button class="stat" id="tbRobin" data-ws="performance"></button>
       <span class="stat elapsed" id="tbUptime"></span>
@@ -3512,7 +3573,8 @@ table.data-table tr:hover td { background: var(--bg-hover); }
     };
     const flags = { prio: t('optPriority'), vis: t('optThumbVisible'), skip: t('optSkipCycle') };
     const highlight = tr('高亮色', 'Highlight');
-    root.innerHTML = `${pageHead()}
+    const undo = `<button class="btn" id="undoOrder" ${STORE.state.canUndoLayout?'':'disabled'}>${icon('undo')}${tr('撤销布局','Undo layout')}</button>`;
+    root.innerHTML = `${pageHead(undo)}
       <section class="card roster">
         <div class="roster-tools">
           <div class="segmented">
@@ -3526,7 +3588,7 @@ table.data-table tr:hover td { background: var(--bg-hover); }
           </label>
         </div>
         <div class="roster-line roster-labels">
-          <span>${tr('角色 / 窗口', 'Pilot / Window')}</span><span>${tr('星系与位置', 'System & position')}</span>
+          <span>${tr('拖动调序 · 同步停靠与轮换', 'Drag to reorder docks & cycles')}</span><span>${tr('星系与位置', 'System & position')}</span>
           ${Object.keys(flags).map(k => `<span title="${esc(flags[k])}">${names[k]}</span>`).join('')}
           <span>${highlight}</span><span>${tr('操作', 'Action')}</span>
         </div>
@@ -3535,23 +3597,27 @@ table.data-table tr:hover td { background: var(--bg-hover); }
       ${windowOptions()}`;
 
     const rows = root.querySelector('#windowRows');
+    root.querySelector('#undoOrder').onclick = () => sendCmd('undoLayout');
+    const order = byPreset(clients.map(c=>c.title),dockOrder(profile));
     function drawRows() {
       const q = STORE.fleetSearch.trim().toLowerCase();
       const matches = clients.filter(filters[STORE.fleetFilter]).filter(c =>
-        [c.characterName, c.title, c.processName, c.solarSystem, c.pid].join(' ').toLowerCase().includes(q));
+        [c.characterName, c.title, c.processName, c.solarSystem, c.pid].join(' ').toLowerCase().includes(q))
+        .sort((a,b)=>order.indexOf(a.title)-order.indexOf(b.title));
       if (!matches.length) {
         rows.innerHTML = `<div class="empty-state">${clients.length ? tr('没有符合筛选条件的窗口', 'No matching windows') : esc(t('noClients'))}</div>`;
         return;
       }
-      rows.innerHTML = matches.map(c => {
+      rows.innerHTML = matches.map((c,i) => {
         const name = esc(c.characterName || c.title);
         const title = esc(c.title);
         const custom = profile.perClientHighlightColors?.[c.title];
         const color = esc(custom || profile.highlightColor || '#38BDF8');
         const details = `${esc(c.processName)} · PID ${esc(c.pid)}${c.accountId ? ` · ${esc(t('labelAccount'))} ${esc(c.accountId)}` : ''}`;
         const switches = { prio: c.priority, vis: !c.thumbnailHidden, skip: c.skipped };
-        return `<div class="roster-line roster-entry ${c.active ? 'current' : ''}">
+        return `<div class="roster-line roster-entry ${c.active ? 'current' : ''}" draggable="true" data-roster-idx="${i}">
           <div class="roster-id" title="${title} · ${details}">
+            <span class="roster-rank">${icon('grip',13)}${String(order.indexOf(c.title)+1).padStart(2,'0')}</span>
             ${renderAvatar(c, 38)}
             <div><strong class="win-cut">${name}</strong><small class="win-cut">${details}</small></div>
           </div>
@@ -3571,6 +3637,12 @@ table.data-table tr:hover td { background: var(--bg-hover); }
           <button class="btn sm ${c.active ? 'primary' : ''}" data-focus-hwnd="${c.hwnd}" title="${name}">${icon('focus', 13)} ${esc(t('btnFocus'))}</button>
         </div>`;
       }).join('');
+      bindDragReorder(rows,'rosterIdx',(from,to)=>{
+        const titles = matches.map(c=>c.title);
+        if (titles[from]===titles[to]) return;
+        titles.splice(to,0,titles.splice(from,1)[0]);
+        sendCmd('saveClientOrder',{titles:[...new Set(titles)]});
+      });
     }
     // Leave the search input mounted during IME composition and keep event handlers on the list.
     root.querySelector('#fleetSearchInput').oninput = e => {
@@ -4334,6 +4406,25 @@ table.data-table tr:hover td { background: var(--bg-hover); }
     return { scale, offX, offY, minX, minY, maxX, maxY };
   }
 
+  function projectOrder(current, desired) {
+    const names = new Set(desired.filter(n => current.includes(n)));
+    const queue = [...names];
+    let i = 0;
+    return current.map(n => names.has(n) ? queue[i++] ?? n : n);
+  }
+
+  function dockOrder(pr, target) {
+    const groups = pr.cycleGroups || [];
+    const order = [...new Set([...(pr.dockOrder || []), ...groups.flatMap(g=>g.clients), ...(pr.regions || []).flatMap(r=>r.clients)])];
+    const preset = groups.find(g=>g.id===target?.sourceCycleId);
+    return preset ? projectOrder(order,preset.clients) : order;
+  }
+
+  function byPreset(titles, order) {
+    const rank = new Map(order.map((name,i)=>[name,i]));
+    return [...new Set(titles)].sort((a,b) => (rank.get(a) ?? Infinity)-(rank.get(b) ?? Infinity) || a.localeCompare(b, 'en', {numeric:true}));
+  }
+
   // Move a client into exactly one dock. A duplicate in an earlier dock would
   // otherwise win in the renderer even though the new checkbox was selected.
   function assignDock(regions, target, names) {
@@ -4341,7 +4432,13 @@ table.data-table tr:hover td { background: var(--bg-hover); }
     for (const r of regions) {
       if (r !== target) r.clients = r.clients.filter(title => !moving.has(title));
     }
-    target.clients = [...new Set([...target.clients,...moving])];
+    const order = dockOrder(STORE.state.profile,target);
+    for (const n of moving) {
+      if (target.clients.includes(n)) continue;
+      const rank = order.indexOf(n);
+      const at = rank < 0 ? -1 : target.clients.findIndex(t=>order.indexOf(t)>rank || !order.includes(t));
+      target.clients.splice(at<0 ? target.clients.length : at,0,n);
+    }
   }
 
   function renderRegions(root) {
@@ -4350,8 +4447,8 @@ table.data-table tr:hover td { background: var(--bg-hover); }
     const monitors = s.monitors || [];
     const primary = monitors.find(m => m.primary) || monitors[0] || {x:0,y:0,width:1920,height:1080};
     const clients = s.clients || [];
-    const titles = [...new Set([...(sel?.clients || []),...clients.map(c => c.title)])];
-    const online = [...new Set(clients.filter(c => c.isEve).map(c => c.title))];
+    const titles = [...new Set([...(sel?.clients || []),...byPreset(clients.map(c=>c.title),dockOrder(pr,sel))])];
+    const online = byPreset(clients.filter(c => c.isEve).map(c => c.title),dockOrder(pr));
     const groups = (pr.cycleGroups || []).filter(g => g.clients?.length);
     const editing = s.editingRegionsOnScreen;
     const actions = `<button class="btn" id="undoLayout" ${s.canUndoLayout ? '' : 'disabled'}>${icon('undo')}${tr('撤销布局','Undo layout')}</button>
@@ -4362,7 +4459,7 @@ table.data-table tr:hover td { background: var(--bg-hover); }
     root.innerHTML = `${pageHead(actions)}
       <section class="dock-banner row-between">
         <div class="row">${icon('move',20)}<div><strong>${tr('右键拖动任一成员，整组跟随','Right-drag any member to move its dock')}</strong>
-        <div class="card-sub">${tr('Shift 暂停吸附。Alt + 右拖单独移出，开启「拖入编组」后还可换组。','Shift skips snapping. Alt + right-drag moves one member. Enable drag-to-dock to switch groups.')}</div></div></div>
+        <div class="card-sub">${tr('右拖回组按原序归位。Alt + 右拖插入高亮格，拖到组外移出。Shift 暂停吸附。','Right-drag back to restore order. Alt + right-drag to insert or detach. Shift skips snapping.')}</div></div></div>
         <div class="row">${toggle('chkRegionsEnabled','regionsEnabled',tr('启用停靠','Enable docks'))}${toggle('chkRegionDragDock','regionDragDocking',tr('拖入编组','Drag to dock'))}</div>
       </section>
       <div class="regions-grid">
@@ -4371,7 +4468,8 @@ table.data-table tr:hover td { background: var(--bg-hover); }
             <select class="select" id="dockSource"><option value="online" ${online.length ? '' : 'disabled'}>${tr('全部在线 EVE','All online EVE')} · ${online.length}</option>
               ${groups.map((g,i)=>`<option value="${i}">${tr('轮换组','Cycle')} · ${esc(g.name)} (${g.clients.length})</option>`).join('')}</select>
             <button class="btn accent-outline" id="dockBatch" ${online.length || groups.length ? '' : 'disabled'}>${icon('fleet')}${tr('一键编组','Group now')}</button>
-          </div><small>${tr('按当前缩略图尺寸创建新组并启用停靠。已有分组的成员会移入新组。','Create and enable a dock at the current thumbnail size. Assigned windows move from their previous docks.')}</small></div>
+          </div><small>${tr('按预设顺序编组，未排序的窗口排在最后。成员相同则沿用原位置。','Preset order first, new windows last. Identical groups keep their position.')}</small>
+          <div class="dock-sequence" id="dockSequence" aria-live="polite"></div></div>
           <div class="row-between"><h2 class="card-title">${tr('屏幕布局','Screen layout')}</h2><small>${tr('拖动色块调整位置，拖动四角调整大小','Drag a block to move it, or its corners to resize')}</small></div>
           <div class="monitor-canvas-wrap" id="monitorCanvas"></div>
           <div class="row group-strip">${regions.map((r,i) => `<button class="btn sm ${r===sel?'accent-outline':''}" data-dock="${esc(r.id)}"><b>${i+1}</b><span>${esc(r.name)}</span> · ${r.clients.length}</button>`).join('') || tr('还没有停靠组','No docks yet')}</div>
@@ -4382,20 +4480,26 @@ table.data-table tr:hover td { background: var(--bg-hover); }
           <input class="input" id="regName" aria-label="${esc(t('lblRegionName'))}" value="${esc(sel.name)}">
           <div class="grid-4">${field('X','x','X')}${field('Y','y','Y')}${field('W','width',tr('宽度','Width'))}${field('H','height',tr('高度','Height'))}</div>
           <div class="row"><button class="btn sm" id="btnCenterReg">${tr('移到主屏中央','Center on primary')}</button><button class="btn sm" id="btnMatchThumbReg">${tr('按缩略图尺寸排列','Fit to thumbnails')}</button></div>
-          <div class="row-between"><strong>${tr('组内窗口','Members')} · ${sel.clients.length}</strong><button class="text-link" id="clearDock" ${!sel.clients.length ? 'disabled':''}>${tr('清空选择','Clear')}</button></div>
-          <div class="dock-members">${titles.map(title => {
+          <div class="row-between"><strong>${tr('组内顺序','Dock order')} · ${sel.clients.length}</strong><button class="text-link" id="clearDock" ${!sel.clients.length ? 'disabled':''}>${tr('清空选择','Clear')}</button></div>
+          <small>${tr('拖动或点箭头调序，同步关联的轮换顺序。','Drag or use arrows. Linked cycle order stays in sync.')}</small>
+          <div class="dock-members">${titles.map((title,i) => {
             const other = regions.find(r => r!==sel && r.clients.includes(title));
-            return `<label title="${esc(title)}"><input type="checkbox" data-reg-client="${esc(title)}" ${sel.clients.includes(title)?'checked':''}><span>${esc(title)}</span>${other?`<small>${esc(other.name)}</small>`:''}</label>`;
+            const member = sel.clients.includes(title), client = clients.find(c=>c.title===title);
+            return `<div class="dock-member" ${member?`draggable="true" data-dock-idx="${i}"`:''}>
+              ${member?`${icon('grip',14)}<b>${String(i+1).padStart(2,'0')}</b>`:''}
+              <label title="${esc(title)}"><input type="checkbox" data-reg-client="${esc(title)}" ${member?'checked':''}><span>${esc(client?.characterName || title)}</span>${other?`<small>${esc(other.name)}</small>`:!client?`<small>${tr('离线','Offline')}</small>`:''}</label>
+              ${member?`<button class="btn xs icon-only" data-dock-up="${i}" title="${tr('上移','Move up')}" ${i?'':'disabled'}>${icon('chevronUp',13)}</button>
+              <button class="btn xs icon-only" data-dock-down="${i}" title="${tr('下移','Move down')}" ${i+1<sel.clients.length?'':'disabled'}>${icon('chevronDown',13)}</button>`:''}</div>`;
           }).join('') || `<small>${esc(t('noAssignableClients'))}</small>`}</div>
           <form class="dock-create" id="dockManual"><input class="input" id="regManualClient" placeholder="${esc(t('addClientTitlePlaceholder'))}"><button class="btn" title="${tr('添加窗口','Add window')}">${icon('plus')}</button></form>`}
         </section>
       </div>`;
     const $ = id => document.getElementById(id);
-    const save = (next = regions, enabled = pr.regionsEnabled, drag = pr.regionDragDocking) => {
+    const save = (next = regions, enabled = pr.regionsEnabled, drag = pr.regionDragDocking, reorderDockId) => {
       pr.regions = next;
       pr.regionsEnabled = !!enabled;
       pr.regionDragDocking = !!drag;
-      sendCmd('saveRegions', { regions:next, regionsEnabled:!!enabled, regionDragDocking:!!drag });
+      sendCmd('saveRegions', { regions:next, regionsEnabled:!!enabled, regionDragDocking:!!drag, reorderDockId });
     };
     const commit = (next = regions, enable = pr.regionsEnabled) => { save(next,enable); renderWorkspace(false); };
     const center = r => {
@@ -4410,8 +4514,16 @@ table.data-table tr:hover td { background: var(--bg-hover); }
       r.width = Math.min(primary.width,(tw+4)*cols-4);
       r.height = Math.min(primary.height,(th+4)*rows-4);
     }
-    function create(names, label) {
-      const r = { id:`reg-${Date.now().toString(36)}`, name:label || `${tr('停靠组','Dock')} ${regions.length+1}`, clients:[] };
+    function create(names, group) {
+      const existing = names.length && regions.find(r=>r.clients.length===names.length && names.every(n=>r.clients.includes(n)));
+      if (existing) {
+        existing.clients = [...names];
+        existing.sourceCycleId = group?.id;
+        STORE.selectedRegionId = existing.id;
+        commit(regions,true);
+        return;
+      }
+      const r = { id:`reg-${Date.now().toString(36)}`, name:group?.name || `${tr('停靠组','Dock')} ${regions.length+1}`, clients:[...names], sourceCycleId:group?.id };
       assignDock(regions,r,names);
       fit(r);
       center(r);
@@ -4428,11 +4540,17 @@ table.data-table tr:hover td { background: var(--bg-hover); }
       commit([...regions,r],true);
     }
     $('btnAddRegion').onclick = () => create([]);
+    const selectedSource = groups.findIndex(g=>g.id===STORE.dockSourceId);
+    if (selectedSource>=0) $('dockSource').value = String(selectedSource);
+    const sourceNames = () => [...new Set(groups[$('dockSource').value]?.clients || online)];
+    $('dockSource').onchange = () => {
+      STORE.dockSourceId = groups[$('dockSource').value]?.id;
+      $('dockSequence').innerHTML = sourceNames().map((n,i)=>`<span title="${esc(n)}"><b>${String(i+1).padStart(2,'0')}</b><i>${esc(clients.find(c=>c.title===n)?.characterName || n)}</i></span>`).join('');
+    };
+    $('dockSource').onchange();
     $('dockBatch').onclick = () => {
-      const source = $('dockSource').value;
-      const group = groups[source];
-      if (source === 'online' && online.length) create(online);
-      else if (group) create(group.clients,group.name);
+      const names = sourceNames();
+      if (names.length) create(names,groups[$('dockSource').value]);
     };
     $('undoLayout').onclick = () => sendCmd('undoLayout');
     $('chkRegionsEnabled').onchange = e => save(regions,e.target.checked);
@@ -4461,6 +4579,16 @@ table.data-table tr:hover td { background: var(--bg-hover); }
       $('btnCenterReg').onclick = () => { center(sel); commit(); };
       $('btnMatchThumbReg').onclick = () => { fit(sel); commit(); };
       $('clearDock').onclick = () => { sel.clients=[]; commit(); };
+      const move = (from,to) => {
+        if (from===to || from<0 || to<0 || from>=sel.clients.length || to>=sel.clients.length) return;
+        sel.clients.splice(to,0,sel.clients.splice(from,1)[0]);
+        save(regions,pr.regionsEnabled,pr.regionDragDocking,sel.id);
+        renderWorkspace(false);
+        root.querySelector(`[data-dock-idx="${to}"]`)?.scrollIntoView({block:'nearest'});
+      };
+      bindDragReorder(root.querySelector('.dock-members'),'dockIdx',move);
+      root.querySelectorAll('[data-dock-up]').forEach(b=>b.onclick=()=>move(+b.dataset.dockUp,+b.dataset.dockUp-1));
+      root.querySelectorAll('[data-dock-down]').forEach(b=>b.onclick=()=>move(+b.dataset.dockDown,+b.dataset.dockDown+1));
       root.querySelectorAll('[data-reg-client]').forEach(chk => chk.onchange = () => {
         const name = chk.dataset.regClient;
         if (chk.checked) assignDock(regions,sel,[name]);
@@ -4660,7 +4788,7 @@ table.data-table tr:hover td { background: var(--bg-hover); }
         <section class="card stack-14">
           <div class="row-between">
             <h2 class="card-title">${icon('fleet')} ${tr('轮换顺序', 'Cycle order')} · ${queue.length}</h2>
-            <span class="card-sub">${tr('拖拽或点击箭头调整顺序', 'Drag or use the arrows to reorder')}</span>
+            <span class="card-sub">${tr('拖动或点箭头调序，同步到停靠组', 'Reorder here to update linked docks')}</span>
           </div>
           <div id="grpClientsList">
             ${!queue.length ? `<div class="empty-state">${esc(t('groupClientsEmpty'))}</div>` : queue.map((title, idx) => {
@@ -4788,10 +4916,12 @@ table.data-table tr:hover td { background: var(--bg-hover); }
         e.dataTransfer.effectAllowed = 'move';
       });
       el.addEventListener('dragend', () => {
+        dragFrom = -1;
         el.classList.remove('dragging');
         container.querySelectorAll('.drag-over').forEach(x => x.classList.remove('drag-over'));
       });
       el.addEventListener('dragover', (e) => {
+        if (dragFrom < 0) return;
         e.preventDefault();
         el.classList.add('drag-over');
       });
@@ -5399,7 +5529,7 @@ table.data-table tr:hover td { background: var(--bg-hover); }
     root.innerHTML = `${pageHead()}
       <section class="pf-hero">
         <div>${brandMark()} EVE-O Next</div>
-        <span class="mono">v${esc(runtime?.version || '1.1.0')} &nbsp; / &nbsp; Rust · Windows x64</span>
+        <span class="mono">v${esc(runtime?.version || '1.1.1')} &nbsp; / &nbsp; Rust · Windows x64</span>
         ${link('https://github.com/gcasdfghjkl/EVE-O-Next', 'btnRepoSelf')}
       </section>
       <section class="card pf-credits">

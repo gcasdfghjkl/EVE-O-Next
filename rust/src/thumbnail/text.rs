@@ -59,11 +59,15 @@ impl Surface {
     }
 
     pub(super) unsafe fn present(&self, hwnd: HWND) -> bool {
+        self.present_at(hwnd, ptr::null())
+    }
+
+    pub(super) unsafe fn present_at(&self, hwnd: HWND, destination: *const POINT) -> bool {
         let blend = BLENDFUNCTION { BlendOp: AC_SRC_OVER as u8, BlendFlags: 0,
             SourceConstantAlpha: 255, AlphaFormat: AC_SRC_ALPHA as u8 };
         let size = SIZE { cx: self.w, cy: self.h };
         let origin = POINT { x: 0, y: 0 };
-        UpdateLayeredWindow(hwnd, 0, ptr::null(), &size, self.dc, &origin, 0, &blend, ULW_ALPHA) != 0
+        UpdateLayeredWindow(hwnd, 0, destination, &size, self.dc, &origin, 0, &blend, ULW_ALPHA) != 0
     }
 }
 
@@ -362,6 +366,41 @@ unsafe fn paint_stacks(s: &mut Surface, labels: &[Label<'_>]) {
     }
 }
 
+pub(super) unsafe fn drop_hint_surface(w: i32, h: i32, slot: usize, total: usize, name: &str, en: bool) -> Option<Surface> {
+    let mut s = Surface::new(w, h)?;
+    let px = (h / 5).min(w / 8).clamp(13, 28);
+    let font = Font::new("Microsoft YaHei UI", px, true, true);
+    let sub = Font::new("Microsoft YaHei UI", (px * 2 / 3).clamp(12, 16), false, true);
+    let verb = if en { "Insert" } else { "插入" };
+    let number = |text: &str| Label::new(&s, &font, text, rgb(240, 255, 255), 0, 0, "middle-left", (8, 0));
+    let mut title = number(&format!("{verb} {slot} / {total}"));
+    if title.w >= w - 24 { title = number(&format!("{slot}/{total}")); }
+    if title.w >= w - 16 { title = number(&slot.to_string()); }
+    let caption = Label::new(&s, &sub, name, rgb(104, 255, 224), 0, 0, "middle-left", (18, 0));
+    let show_name = !name.is_empty() && w >= 92 && h >= title.h + caption.h + 23;
+    let label_h = title.h + if show_name { caption.h + 2 } else { 0 };
+    let label_w = title.w.max(if show_name { caption.w } else { 0 });
+    let inset_x = ((w - label_w) / 2 - 14).max(6);
+    let inset_y = ((h - label_h) / 2 - 8).max(6);
+    // Premultiplied BGRA: thin dark keyline on bright scenes, mint frame and
+    // translucent wash on dark scenes, near-opaque rounded panel under the text.
+    for (y, row) in s.pixels().chunks_mut(w as usize).enumerate() {
+        let dy = (y as i32).min(h - 1 - y as i32);
+        for (x, p) in row.iter_mut().enumerate() {
+            let dx = (x as i32).min(w - 1 - x as i32);
+            let edge = dx.min(dy);
+            *p = if edge == 0 { 0xff08242c }
+                else if edge <= 3 { 0xff43ffce }
+                else if dx >= inset_x && dy >= inset_y && dx - inset_x + dy - inset_y >= 4 { 0xf20a1a2b }
+                else { 0x60145251 };
+        }
+    }
+    let top = (h - label_h) / 2;
+    title.paint(&mut s, (w - title.w) / 2, top);
+    if show_name { caption.paint(&mut s, (w - caption.w) / 2, top + title.h + 2); }
+    Some(s)
+}
+
 pub(super) unsafe fn draw_labels(s: &mut Surface, d: &OverlayRenderData, title_color: COLORREF) {
     let cfg = &d.combat_cfg;
     let stats = &d.combat;
@@ -405,20 +444,33 @@ pub(super) unsafe fn draw_labels(s: &mut Surface, d: &OverlayRenderData, title_c
         let color = if d.skip_style == "dim" { d.skip_color } else { rgb(255, 255, 255) };
         Label::new(s, &font, "SKIP", color, rgb(10, 12, 18), 1, "top-right", (0, 0)).paint(s, s.w - 37, 7);
     }
-    if let Some(hint) = &d.dock_hint {
-        let (w, h) = (s.w, s.h);
-        for row in s.pixels().chunks_mut(w as usize).skip((h / 2 - 14).max(0) as usize).take(28) {
-            if row.len() > 8 { row[4..w as usize - 4].fill(0xfffacc15); }
-        }
-        let font = Font::new(DEFAULT_OVERLAY_FONT, 14, true, false);
-        let line = Label::new(s, &font, hint, rgb(10, 14, 22), 0, 0, "middle-left", (10, 0));
-        line.paint(s, 10, (h - line.h) / 2);
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn drop_hint_frames_and_labels_fit_the_target_cell() {
+        unsafe {
+            for (w, h, slot, total, name, en) in [
+                (192, 108, 2, 7, "停靠组 1", false),
+                (192, 108, 3, 7, "Very long name for a small dock", true),
+                (64, 48, 10, 25, "停靠组 1", false),
+            ] {
+                let mut s = drop_hint_surface(w, h, slot, total, name, en).unwrap();
+                let pixels = s.pixels();
+                let rows = pixels.chunks(w as usize);
+                assert_eq!(rows.len(), h as usize);
+                for row in rows.skip(1).take((h - 2) as usize) {
+                    assert_eq!(row[1], 0xff43ffce);
+                    assert_eq!(row[row.len() - 2], 0xff43ffce);
+                }
+                assert!(pixels.iter().any(|p| *p >> 24 < 200));
+                assert!(pixels.iter().any(|p| (*p >> 16) & 255 > 210));
+            }
+        }
+    }
 
     #[test]
     fn coverage_cache_reuses_only_matching_masks_and_is_bounded() {

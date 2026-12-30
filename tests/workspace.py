@@ -64,9 +64,49 @@ SCRIPT = r'''
         const docks = () => STORE.state.profile.regions;
         const last = () => docks().at(-1);
         const initial = JSON.stringify(docks());
+        const preset = () => STORE.state.profile.cycleGroups[0].clients;
+        const original = preset().slice();
+        STORE.state.clients.reverse();
+        renderWorkspace(false);
+        check(q('#dockSequence span').title===original[0], 'sequence not discovery order');
         check(q('#dockBatch').getBoundingClientRect().bottom <= main.getBoundingClientRect().bottom, 'grouping visible');
         await click('#dockBatch');
         check(last().clients.length === 3 && STORE.state.profile.regionsEnabled,'batch create');
+        check(last().clients.join()===original.join(), 'one click preset');
+        const dockId = last().id;
+        await click('#dockBatch');
+        check(last().id===dockId && docks().length===3,'reuse dock');
+        await click('#undoLayout');
+        await click('[data-dock-down="0"]');
+        check(preset()[1]===original[0] && last().clients.join()===preset().join(), 'dock to cycle');
+        await click('#undoLayout');
+        check(preset().join()===original.join() && last().clients.join()===original.join(), 'undo both orders');
+        await click('[data-dock-idx="1"] input');
+        await click('.dock-member:not([draggable]) input');
+        check(last().clients.join()===original.join(),'checkbox restores preset slot');
+        await click('#undoLayout');
+        await click('#undoLayout');
+        setWorkspace('hotkeys');
+        await click('[data-cl-down="0"]');
+        check(last().clients[1]===original[0] && last().clients.join()===preset().join(),'cycle to dock');
+        setWorkspace('regions');
+        await click('#undoLayout');
+        const dt = new DataTransfer();
+        for (const [slot,type] of [[0,'dragstart'],[2,'dragover'],[2,'drop']]) {
+          q(`[data-dock-idx="${slot}"]`).dispatchEvent(new DragEvent(type,{dataTransfer:dt,cancelable:true}));
+        }
+        await Promise.resolve();
+        check(preset()[2]===original[0] && last().clients.join()===preset().join(),'drag row to slot');
+        await click('#undoLayout');
+        setWorkspace('fleet');
+        for (const [slot,type] of [[2,'dragstart'],[0,'dragover'],[0,'drop']]) {
+          q(`[data-roster-idx="${slot}"]`).dispatchEvent(new DragEvent(type,{dataTransfer:dt,cancelable:true}));
+        }
+        await Promise.resolve();
+        check(last().clients[0]===original[2] && preset().join()===last().clients.join(),'roster to dock and preset');
+        await click('#undoOrder');
+        check(last().clients.join()===original.join(),'restore from roster');
+        setWorkspace('regions');
         check(docks().flatMap(r=>r.clients).length === 3,'one dock per client');
         const x = last().x;
         const box = q('.region-box.selected');
@@ -92,8 +132,13 @@ SCRIPT = r'''
         await click('#undoLayout');
         check(JSON.stringify(docks())===initial, 'undo assignment');
         await change('#dockSource','1');
+        check(q('#dockSequence span').title===original[2], 'second group preview');
         await click('#dockBatch');
         check(last().clients.length===2, 'cycle group');
+        check(last().sourceCycleId==='grp-2' && last().clients[0]===original[2],'named group order');
+        await click('[data-dock-down="0"]');
+        check(preset().join()===original.join() && STORE.state.profile.cycleGroups[1].clients[0]===original[0], 'overlapping preset isolation');
+        await click('#undoLayout');
         await click('[data-reg-client]');
         check(last().clients.length===1, 'remove member');
         await click('#btnAddRegion');

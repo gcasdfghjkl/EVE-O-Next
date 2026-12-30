@@ -15,7 +15,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 use crate::combat_log::{CombatEngine, CombatEventDto};
 use crate::config::{
     ClientLayoutRect, ConfigStore, CycleGroupConfig, GlobalSettings, PointI32, ProfileConfig,
-    RegionConfig, SizeI32,
+    project_order, RegionConfig, SizeI32,
 };
 use crate::cpu_affinity::CpuAffinityManager;
 use crate::discovery::{enumerate_monitors, DiscoveredClient, DiscoveryCache, MonitorInfo, RunningAppInfo};
@@ -24,7 +24,7 @@ use crate::portrait_cache::PortraitCache;
 use crate::robin_client::RobinManager;
 use crate::wasapi_audio::WasapiAudioManager;
 use crate::thumbnail::{
-    build_overlay_data, compute_zoomed_rect, RegionEditorWindow, ThumbnailWindow,
+    build_overlay_data, compute_zoomed_rect, DropHint, RegionEditorWindow, ThumbnailWindow,
     CMD_MINIMIZE, CMD_MINIMIZE_ALL, CMD_MOVE, CMD_RESET_ASPECT, CMD_RESET_DEFAULT_SIZE,
     CMD_RESIZE_ALL_DOWN, CMD_RESIZE_ALL_UP, CMD_RESIZE_INDIVIDUAL_DOWN, CMD_RESIZE_INDIVIDUAL_UP,
     CMD_SKIP_CYCLE, CMD_TOGGLE_ASPECT, CMD_UNDOCK, CMD_UNDO,
@@ -99,7 +99,8 @@ struct DragSession {
     anchor_hwnd: isize,
     start_cursor: (i32, i32),
     initial_positions: HashMap<isize, (i32, i32)>,
-    hover_region_id: Option<String>,
+    target: Option<DockDrop>,
+    hint: DropHint,
     moving_region: Option<RegionDrag>,
     single: bool,
 }
@@ -119,6 +120,8 @@ struct UndoSnapshot {
     thumbnail_width: i32,
     thumbnail_height: i32,
     regions: Vec<RegionConfig>,
+    dock_order: Vec<String>,
+    cycle_orders: Vec<(String, Vec<String>)>,
     regions_enabled: bool,
     region_drag_docking: bool,
     login_position: PointI32,
@@ -438,6 +441,9 @@ impl AppManager {
         let live_hwnds: HashSet<isize> = self.clients.iter().map(|c| c.hwnd).collect();
         self.thumbnails.retain(|hwnd, _| live_hwnds.contains(hwnd));
         self.selected_hwnds.retain(|hwnd| live_hwnds.contains(hwnd));
+        if self.drag.as_ref().is_some_and(|d| !live_hwnds.contains(&d.anchor_hwnd)) {
+            self.drag = None;
+        }
 
         let hidden_due_to_focus = self.config.profile.hide_on_lost_focus
             && self
@@ -533,23 +539,6 @@ impl AppManager {
                     region_opt.is_some(),
                 );
 
-                let dock_hint = self.drag.as_ref().and_then(|d| {
-                    if d.anchor_hwnd == c.hwnd {
-                        d.hover_region_id.as_ref().and_then(|rid| {
-                            prof.regions
-                                .iter()
-                                .find(|r| &r.id == rid)
-                                .map(|r| if self.config.global.language == "en" {
-                                    format!("Release to dock → {}", r.name)
-                                } else {
-                                    format!("松开以停靠 → {}", r.name)
-                                })
-                        })
-                    } else {
-                        None
-                    }
-                });
-
                 let summary = self.combat.summary_for(&c.character_name, combat_cfg);
                 let ov = build_overlay_data(
                     prof,
@@ -558,7 +547,6 @@ impl AppManager {
                     c.active,
                     skipped,
                     self.selected_hwnds.contains(&c.hwnd),
-                    dock_hint,
                     summary,
                 );
                 tw_win.update_overlay(ov);
@@ -804,6 +792,8 @@ impl AppManager {
             thumbnail_width: self.config.profile.thumbnail_width,
             thumbnail_height: self.config.profile.thumbnail_height,
             regions: self.config.profile.regions.clone(),
+            dock_order: self.config.profile.dock_order.clone(),
+            cycle_orders: self.config.profile.cycle_groups.iter().map(|g| (g.id.clone(), g.clients.clone())).collect(),
             regions_enabled: self.config.profile.regions_enabled,
             region_drag_docking: self.config.profile.region_drag_docking,
             login_position: PointI32 {
@@ -822,6 +812,12 @@ impl AppManager {
             self.config.profile.thumbnail_width = snap.thumbnail_width;
             self.config.profile.thumbnail_height = snap.thumbnail_height;
             self.config.profile.regions = snap.regions;
+            self.config.profile.dock_order = snap.dock_order;
+            for group in &mut self.config.profile.cycle_groups {
+                if let Some((_, order)) = snap.cycle_orders.iter().find(|(id, _)| id == &group.id) {
+                    project_order(&mut group.clients, order);
+                }
+            }
             self.config.profile.regions_enabled = snap.regions_enabled;
             self.config.profile.region_drag_docking = snap.region_drag_docking;
             self.config.profile.login_thumbnail_x = snap.login_position.x;
@@ -859,7 +855,8 @@ impl AppManager {
             anchor_hwnd,
             start_cursor,
             initial_positions,
-            hover_region_id: None,
+            target: None,
+            hint: DropHint::default(),
             moving_region: group.map(|r| RegionDrag {
                 id: r.id.clone(),
                 origin: PointI32 { x: r.x, y: r.y },
@@ -933,7 +930,7 @@ impl AppManager {
         let final_dy = target_y - anchor_iy;
 
         // Detect drag-docking hover over any configured Region
-        drag.hover_region_id = None;
+        drag.target = None;
         if let Some(reg) = &mut drag.moving_region {
             reg.target = PointI32 { x: target_x, y: target_y };
             if let Some(editor) = self.region_windows.iter().find(|rw| rw.id == reg.id) {
@@ -942,17 +939,10 @@ impl AppManager {
                 }
             }
         } else if self.config.profile.regions_enabled && self.config.profile.region_drag_docking {
-            let center_x = target_x + anchor_w / 2;
-            let center_y = target_y + anchor_h / 2;
-            for reg in &self.config.profile.regions {
-                if center_x >= reg.x
-                    && center_x <= reg.x + reg.width
-                    && center_y >= reg.y
-                    && center_y <= reg.y + reg.height
-                {
-                    drag.hover_region_id = Some(reg.id.clone());
-                    break;
-                }
+            // Hit-test the pointer, not a snapped edge or the center of a zoomed thumbnail.
+            let p = &self.config.profile;
+            if let Some(reg) = p.regions.iter().find(|r| cx >= r.x && cx < r.x+r.width && cy >= r.y && cy < r.y+r.height) {
+                drag.target = dock_drop(p, reg, &self.clients, &drag.initial_positions, (cx, cy), drag.single);
             }
         }
 
@@ -965,14 +955,30 @@ impl AppManager {
                 tw.set_bounds(ix + final_dx, iy + final_dy, w, ht, aot, op);
             }
         }
+        if let Some(t) = &drag.target {
+            if !self.all_thumbnails_hidden {
+                drag.hint.show(t.rect, t.slot + 1, t.total, &t.name, self.config.global.language == "en");
+            } else {
+                drag.hint.hide();
+            }
+        } else {
+            drag.hint.hide();
+        }
     }
 
     pub fn on_drag_end(&mut self) {
         let Some(drag) = self.drag.take() else { return };
+        drag.hint.hide();
 
         // No layout mutation until release: one undo snapshot and one disk write per drag.
         if let Some(reg) = &drag.moving_region {
             if reg.origin == reg.target { return; }
+        }
+        if let Some(t) = &drag.target {
+            if self.config.profile.regions.iter().any(|r| r.id == t.id && r.clients == t.clients) {
+                self.sync_thumbnails();
+                return;
+            }
         }
         self.push_undo();
         if let Some(moved) = drag.moving_region {
@@ -981,17 +987,13 @@ impl AppManager {
                 reg.x = moved.target.x;
                 reg.y = moved.target.y;
             }
-        } else if let Some(reg_id) = drag.hover_region_id {
-            for &h in drag.initial_positions.keys() {
-                if let Some(title) = self.clients.iter().find(|c| c.hwnd == h).map(|c| c.title.clone()) {
-                    for r in &mut self.config.profile.regions {
-                        r.clients.retain(|n| n != &title);
-                        if r.id == reg_id {
-                            r.clients.push(title.clone());
-                        }
-                    }
-                }
+        } else if let Some(t) = drag.target {
+            let p = &mut self.config.profile;
+            for r in &mut p.regions {
+                if r.id == t.id { r.clients.clone_from(&t.clients); }
+                else { r.clients.retain(|n| !t.clients.contains(n)); }
             }
+            p.record_dock_order(Some(&t.id));
         } else {
             // Alt permits undocking even if dropping into another dock is disabled.
             if self.config.profile.regions_enabled && (drag.single || self.config.profile.region_drag_docking) {
@@ -1485,11 +1487,28 @@ impl AppManager {
                 self.state_dirty = true;
                 Ok(json!({ "previewApps": self.config.profile.preview_apps }))
             }
+            "saveClientOrder" => {
+                let titles: Vec<String> = serde_json::from_value(payload["titles"].clone()).map_err(|e| e.to_string())?;
+                self.drag = None;
+                self.push_undo();
+                self.config.profile.reorder_clients(&titles);
+                self.config.save_profile().map_err(|e| e.to_string())?;
+                self.sync_thumbnails();
+                self.state_dirty = true;
+                Ok(json!({ "ok": true }))
+            }
             "saveCycleGroups" => {
                 if let Some(groups_val) = payload.get("groups") {
                     let groups: Vec<CycleGroupConfig> =
                         serde_json::from_value(groups_val.clone()).map_err(|e| e.to_string())?;
-                    self.config.profile.cycle_groups = groups;
+                    let p = &self.config.profile;
+                    if groups.iter().any(|g| p.cycle_groups.iter().any(|old| old.id == g.id && old.clients != g.clients)) {
+                        self.push_undo();
+                    }
+                    let p = &mut self.config.profile;
+                    let old = std::mem::replace(&mut p.cycle_groups, groups);
+                    p.sync_cycle_order(&old);
+                    self.sync_thumbnails();
                 }
                 if let Some(hk) = payload.get("cycleLoginHotkey").and_then(|v| v.as_str()) {
                     self.config.profile.cycle_login_hotkey = hk.to_string();
@@ -1511,6 +1530,7 @@ impl AppManager {
                 self.push_undo();
                 if let Some(regs) = regions {
                     self.config.profile.regions = regs;
+                    self.config.profile.record_dock_order(payload.get("reorderDockId").and_then(Value::as_str));
                 }
                 if let Some(en) = payload.get("regionsEnabled").and_then(|v| v.as_bool()) {
                     self.config.profile.regions_enabled = en;
@@ -1599,6 +1619,60 @@ fn is_window_maximized(hwnd: HWND) -> bool {
     }
 }
 
+struct DockDrop {
+    id: String,
+    name: String,
+    clients: Vec<String>,
+    slot: usize,
+    total: usize,
+    rect: (i32, i32, i32, i32),
+}
+
+// Preview and commit exactly the same permutation. A drop may change the number
+// of columns, so use the grid *after* insertion, not the current HWND bounds.
+fn dock_drop(
+    p: &ProfileConfig, reg: &RegionConfig, clients: &[DiscoveredClient],
+    positions: &HashMap<isize, (i32, i32)>, (x, y): (i32, i32), explicit_slot: bool,
+) -> Option<DockDrop> {
+    let visible: HashSet<_> = clients.iter().filter(|c| !p.disabled_thumbnails.contains(&c.title))
+        .map(|c| c.title.as_str()).collect();
+    let order = p.order_for(reg);
+    let rank = |n: &String| order.iter().position(|s| s == n).unwrap_or(usize::MAX);
+    let mut moving: Vec<_> = clients.iter().filter(|c| positions.contains_key(&c.hwnd) && visible.contains(c.title.as_str())).collect();
+    moving.sort_by_key(|c| {
+        let (ix, iy) = positions[&c.hwnd];
+        (rank(&c.title), iy, ix, &c.title)
+    });
+    let mut block = Vec::new();
+    let mut members = reg.clients.clone();
+    for c in moving {
+        if block.contains(&c.title) { continue; }
+        block.push(c.title.clone());
+        if !members.contains(&c.title) {
+            let index = members.iter().position(|n| rank(n) > rank(&c.title)).unwrap_or(members.len());
+            members.insert(index, c.title.clone());
+        }
+    }
+    let mut active: Vec<_> = members.iter().filter(|n| visible.contains(n.as_str())).cloned().collect();
+    let total = active.len();
+    let first = block.first()?;
+    let saved_slot = active.iter().position(|n| n == first)?;
+    active.retain(|n| !block.contains(n));
+    let aspect = p.thumbnail_width.max(64) as f64 / p.thumbnail_height.max(48) as f64;
+    let grid = TileGrid::new(reg, total, aspect);
+    // Plain right-drag returns a detached client to its remembered position.
+    // Alt explicitly picks a slot. An unused last-row cell restores the preset.
+    let restore = !explicit_slot && block.len() == 1 && order.contains(first);
+    let col = ((x - reg.x + 2) / (grid.w + 4)) as usize;
+    let row = ((y - reg.y + 2) / (grid.h + 4)) as usize;
+    let hit = row * grid.cols + col;
+    let slot = if !restore && col < grid.cols && hit < total { hit } else { saved_slot }.min(active.len());
+    active.splice(slot..slot, block);
+    project_order(&mut members, &active);
+    Some(DockDrop { id: reg.id.clone(), name: reg.name.clone(), clients: members,
+        slot, total, rect: grid.rect(reg, slot) })
+}
+
 /// Automatically tile multiple assigned clients into an aspect-aware non-overlapping grid inside `reg`.
 pub fn compute_region_tile_rect(
     reg: &RegionConfig,
@@ -1621,41 +1695,43 @@ pub fn compute_region_tile_rect(
         .position(|&t| t == client_title)
         .unwrap_or(0);
 
-    let rw = reg.width.max(64);
-    let rh = reg.height.max(48);
-    let desired = target_aspect.clamp(0.5, 4.0);
+    TileGrid::new(reg, count, target_aspect).rect(reg, idx)
+}
 
-    let mut best_cols = 1usize;
-    let mut best_score = f64::MAX;
-    for cols in 1..=count {
-        let rows = (count + cols - 1) / cols;
-        let cw = (rw as f64) / (cols as f64);
-        let ch = (rh as f64) / (rows as f64);
-        if cw < 48.0 || ch < 36.0 {
-            continue;
-        }
-        let ratio_err = ((cw / ch) / desired).ln().abs();
-        let empty_slots = (cols * rows - count) as f64 * 0.08;
-        let score = ratio_err + empty_slots;
-        if score < best_score {
-            best_score = score;
-            best_cols = cols;
-        }
+struct TileGrid { cols: usize, w: i32, h: i32 }
+
+impl TileGrid {
+    fn rect(&self, reg: &RegionConfig, idx: usize) -> (i32, i32, i32, i32) {
+        let x = reg.x + (idx % self.cols) as i32 * (self.w + 4);
+        let y = reg.y + (idx / self.cols) as i32 * (self.h + 4);
+        (x, y, self.w, self.h)
     }
 
-    let cols = best_cols.max(1);
-    let rows = (count + cols - 1) / cols;
-    let col = idx % cols;
-    let row = idx / cols;
-    let gap = 4i32;
-
-    let total_gap_w = gap * (cols as i32 - 1).max(0);
-    let total_gap_h = gap * (rows as i32 - 1).max(0);
-    let cell_w = ((rw - total_gap_w) / (cols as i32)).max(64);
-    let cell_h = ((rh - total_gap_h) / (rows as i32)).max(48);
-    let cx = reg.x + (col as i32) * (cell_w + gap);
-    let cy = reg.y + (row as i32) * (cell_h + gap);
-    (cx, cy, cell_w, cell_h)
+    fn new(reg: &RegionConfig, count: usize, target_aspect: f64) -> Self {
+        let rw = reg.width.max(64);
+        let rh = reg.height.max(48);
+        let desired = target_aspect.clamp(0.5, 4.0);
+        let mut best_cols = 1;
+        let mut best_score = f64::MAX;
+        for cols in 1..=count {
+            let rows = count.div_ceil(cols);
+            let cw = rw as f64 / cols as f64;
+            let ch = rh as f64 / rows as f64;
+            if cw < 48.0 || ch < 36.0 { continue; }
+            let ratio_err = ((cw / ch) / desired).ln().abs();
+            let empty_slots = (cols * rows - count) as f64 * 0.08;
+            let score = ratio_err + empty_slots;
+            if score < best_score {
+                best_score = score;
+                best_cols = cols;
+            }
+        }
+        let cols = best_cols;
+        let rows = count.div_ceil(cols);
+        let w = ((rw - 4 * (cols as i32 - 1)) / cols as i32).max(64);
+        let h = ((rh - 4 * (rows as i32 - 1)) / rows as i32).max(48);
+        Self { cols, w, h }
+    }
 }
 
 #[cfg(test)]
@@ -1677,11 +1753,11 @@ mod dock_tests {
         p.disabled_thumbnails = vec!["Hidden".into()];
         p.regions = vec![
             RegionConfig {
-                id: "one".into(), name: "One".into(), x: 100, y: 200, width: 404, height: 112,
+                id: "one".into(), name: "One".into(), source_cycle_id: None, x: 100, y: 200, width: 404, height: 112,
                 clients: vec!["A".into(), "Hidden".into(), "B".into(), "Offline".into()],
             },
             RegionConfig {
-                id: "two".into(), name: "Two".into(), x: -700, y: -200, width: 500, height: 200,
+                id: "two".into(), name: "Two".into(), source_cycle_id: None, x: -700, y: -200, width: 500, height: 200,
                 clients: vec!["C".into()],
             },
         ];
@@ -1704,6 +1780,92 @@ mod dock_tests {
     }
 
     #[test]
+    fn seven_clients_migrate_detach_restore_insert_and_reload() {
+        with_docks("seven", |m| {
+            let mut extra = m.clients[0].clone();
+            extra.hwnd = 7;
+            extra.title = "Last".into();
+            m.clients.push(extra);
+            let p = &mut m.config.profile;
+            p.thumbnail_width = 192;
+            p.thumbnail_height = 108;
+            p.disabled_thumbnails.clear();
+            let order = ["C", "Free", "A", "Last", "Free2", "Hidden", "B"];
+            p.cycle_groups = serde_json::from_value(json!([{"id":"alpha","name":"Fleet","clients":order}])).unwrap();
+            p.regions.truncate(1);
+            let r = &mut p.regions[0];
+            (r.x, r.y, r.width, r.height) = (884, 33, 584, 332);
+            r.clients = m.clients.iter().map(|c| c.title.clone()).collect();
+            p.dock_order.clear();
+            m.config.save_profile().unwrap();
+            m.config.profile = m.config.load_profile(&m.config.profile.name);
+            m.clients.reverse();
+            m.sync_thumbnails();
+            assert_eq!(m.config.profile.regions[0].clients, order);
+            assert_eq!(pos(m, 1), (1276, 33));
+            m.on_drag_start(1, pos(m, 1), true);
+            m.on_drag_move(-500, -500);
+            m.on_drag_end();
+            assert_eq!(m.config.profile.regions[0].clients.len(), 6);
+            assert_eq!(m.config.profile.dock_order, order);
+            // A return near slot 1 must not shove the client to the start or end.
+            m.on_drag_start(1, pos(m, 1), false);
+            m.on_drag_move(900, 50);
+            let target = m.drag.as_ref().unwrap().target.as_ref().unwrap();
+            assert_eq!((target.slot, target.total, target.rect), (2, 7, (1276, 33, 192, 108)));
+            m.on_drag_end();
+            assert_eq!(m.config.profile.regions[0].clients, order);
+            m.on_drag_start(1, pos(m, 1), true);
+            m.on_drag_move(1450, 350); // unused cell
+            assert_eq!(m.drag.as_ref().unwrap().target.as_ref().unwrap().slot, 2);
+            m.on_drag_move(1100, 150);
+            let target = m.drag.as_ref().unwrap().target.as_ref().unwrap();
+            assert_eq!(target.slot, 4);
+            let expected = target.clients.clone();
+            let rect = target.rect;
+            assert_eq!(expected, ["C", "Free", "Last", "Free2", "A", "Hidden", "B"]);
+            m.sync_thumbnails();
+            m.on_drag_end();
+            assert_eq!(pos(m, 1), (rect.0, rect.1));
+            let saved = m.config.load_profile(&m.config.profile.name);
+            assert_eq!(saved.regions[0].clients, expected);
+            assert_eq!(saved.cycle_groups[0].clients, expected);
+            assert_eq!(saved.dock_order, expected);
+            m.undo();
+            assert_eq!(m.config.profile.cycle_groups[0].clients, order);
+            assert_eq!(m.config.profile.regions[0].clients, order);
+            assert_eq!(pos(m, 1), (1276, 33));
+        });
+    }
+
+    #[test]
+    fn roster_cycle_and_dock_reorder_keep_hidden_and_offline_slots() {
+        with_docks("sync", |m| {
+            let send = |m: &mut AppManager, titles| {
+                m.handle_command("saveCycleGroups", &json!({"groups":[
+                    {"id":"a","name":"First","clients":titles},
+                    {"id":"b","name":"Second","clients":["A","B"]}
+                ]})).unwrap();
+            };
+            send(m, ["B", "Hidden", "A", "Offline"]);
+            assert_eq!(pos(m, 2), (100, 200));
+            m.handle_command("saveClientOrder", &json!({"titles":["A","B"]})).unwrap();
+            assert_eq!(pos(m, 1), (100, 200));
+            m.on_drag_start(2, pos(m, 2), true);
+            m.on_drag_move(115, 260);
+            m.on_drag_end();
+            let saved = m.config.load_profile(&m.config.profile.name);
+            assert_eq!(saved.regions[0].clients, ["B", "Hidden", "A", "Offline"]);
+            assert_eq!(saved.cycle_groups[0].clients, saved.regions[0].clients);
+            assert_eq!(saved.cycle_groups[1].clients, ["A", "B"]);
+            m.undo();
+            assert_eq!(pos(m, 1), (100, 200));
+            m.undo();
+            assert_eq!(pos(m, 2), (100, 200));
+        });
+    }
+
+    #[test]
     fn drag_second_member_over_another_dock_keeps_layout_and_persists_one_undo() {
         with_docks("group", |m| {
             let original = m.config.profile.regions[0].clone();
@@ -1716,7 +1878,7 @@ mod dock_tests {
             assert_eq!(pos(m, 1), (-700, -200));
             assert_eq!(pos(m, 2), (-496, -200));
             assert_eq!(pos(m, 5), free);
-            assert!(m.drag.as_ref().unwrap().hover_region_id.is_none());
+            assert!(m.drag.as_ref().unwrap().target.is_none());
             m.on_drag_end();
             assert_eq!(pos(m, 2), (-496, -200));
             let saved = m.config.load_profile(&m.config.profile.name);
@@ -1739,7 +1901,7 @@ mod dock_tests {
             m.on_drag_start(1, (100, 200), true);
             m.on_drag_move(-650, -180);
             m.on_drag_end();
-            assert_eq!(m.config.profile.regions[1].clients, ["C", "A"]);
+            assert_eq!(m.config.profile.regions[1].clients, ["A", "C"]);
             assert_eq!(m.config.profile.regions[0].clients, ["Hidden", "B", "Offline"]);
             m.on_context_cmd(1, CMD_UNDO);
             m.config.profile.region_drag_docking = false;
@@ -1767,8 +1929,9 @@ mod dock_tests {
             assert_eq!(pos(m, 1), (100, 200));
             let old = pos(m, 6);
             m.selected_hwnds.extend([1, 5, 6]);
-            m.on_drag_start(5, (0, 0), false);
-            m.on_drag_move(150, 230);
+            let start = pos(m, 5);
+            m.on_drag_start(5, start, false);
+            m.on_drag_move(start.0 + 150, start.1 + 230);
             m.on_drag_end();
             assert_eq!(pos(m, 6), (old.0 + 150, old.1 + 230));
             assert_eq!(pos(m, 1), (100, 200));

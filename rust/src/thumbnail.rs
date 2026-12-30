@@ -1,5 +1,8 @@
+mod drop_hint;
 mod menu;
 mod text;
+
+pub use drop_hint::DropHint;
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -119,7 +122,6 @@ pub struct OverlayRenderData {
     pub skip_style: String,
     pub skip_color: COLORREF,
     pub selected: bool,
-    pub dock_hint: Option<String>,
     pub combat: CharacterCombatSummary,
     pub combat_cfg: CombatConfig,
 }
@@ -146,7 +148,6 @@ impl Default for OverlayRenderData {
             skip_style: "slash".into(),
             skip_color: rgb(255, 91, 91),
             selected: false,
-            dock_hint: None,
             combat: CharacterCombatSummary::default(),
             combat_cfg: CombatConfig::default(),
         }
@@ -174,7 +175,6 @@ struct OverlayVisualStamp {
     skip_style: String,
     skip_color: COLORREF,
     selected: bool,
-    dock_hint: Option<String>,
     combat_enabled: bool,
     solar_system: String,
     in_dps_int: i64,
@@ -227,7 +227,6 @@ impl OverlayRenderData {
             skip_style: self.skip_style.clone(),
             skip_color: self.skip_color,
             selected: self.selected,
-            dock_hint: self.dock_hint.clone(),
             combat_enabled: hud_on,
             solar_system: if tracking && self.combat_cfg.show_solar_system {
                 self.combat.solar_system.clone()
@@ -1591,7 +1590,6 @@ pub fn build_overlay_data(
     active: bool,
     skipped: bool,
     selected: bool,
-    dock_hint: Option<String>,
     combat: CharacterCombatSummary,
 ) -> OverlayRenderData {
     let highlight_hex = profile
@@ -1620,7 +1618,6 @@ pub fn build_overlay_data(
         skip_style: profile.skip_indicator_style.clone(),
         skip_color: color_to_colorref(&profile.skip_indicator_color, rgb(255, 91, 91)),
         selected,
-        dock_hint,
         combat,
         combat_cfg: combat_cfg.clone(),
     }

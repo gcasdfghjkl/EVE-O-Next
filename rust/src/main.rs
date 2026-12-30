@@ -1342,6 +1342,7 @@ mod tests {
         let reg = RegionConfig {
             id: "r1".into(),
             name: "Dock 1".into(),
+            source_cycle_id: None,
             x: 100,
             y: 200,
             width: 404,
