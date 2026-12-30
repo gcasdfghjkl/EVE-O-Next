@@ -1155,11 +1155,25 @@ input[type="range"]::-webkit-slider-thumb {
 .preview-viewport {
   position: relative;
   overflow: hidden;
+  box-sizing: border-box;
+}
+.preview-viewport::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  border: var(--preview-border);
+  pointer-events: none;
+}
+.preview-viewport::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  opacity: var(--scene-opacity);
   background:
     radial-gradient(circle at 68% 36%, rgba(56, 189, 248, 0.34) 0%, rgba(15, 38, 68, 0.55) 26%, transparent 60%),
     radial-gradient(circle at 26% 72%, rgba(251, 146, 60, 0.20) 0%, transparent 45%),
     linear-gradient(155deg, #060b16 0%, #0b1628 52%, #050912 100%);
-  box-sizing: border-box;
 }
 .preview-stars {
   position: absolute;
@@ -1172,10 +1186,11 @@ input[type="range"]::-webkit-slider-thumb {
     radial-gradient(1px 1px at 86% 26%, #fff, transparent),
     radial-gradient(1px 1px at 44% 82%, #93c5fd, transparent),
     radial-gradient(1px 1px at 22% 42%, #fff, transparent);
-  opacity: 0.85;
+  opacity: calc(0.85 * var(--scene-opacity));
   pointer-events: none;
 }
 .preview-hud-svg {
+  opacity: var(--scene-opacity);
   position: absolute;
   inset: 0;
   width: 100%;
@@ -1811,6 +1826,8 @@ table.data-table tr:hover td { background: var(--bg-hover); }
       textAnchor: '位置', textOffset: '偏移 X / Y (px)',
       alignText: '对齐到标题', alignHint: '将标题的位置和 X / Y 偏移复制给星系与战斗文字，不改变样式。',
       stackHint: '同一位置按标题、星系、战斗的顺序排列。',
+      sharpText: '高清文字（4× 采样）',
+      sharpHint: '应用于所有实际缩略图。关闭后使用原版渲染。',
       combatColors: '承伤 / 输出 / 维修',
       lblFontName: '字体名称',
       lblFontSize: '字号 (pt)',
@@ -2150,6 +2167,8 @@ table.data-table tr:hover td { background: var(--bg-hover); }
       textAnchor: 'Position', textOffset: 'Offset X / Y (px)',
       alignText: 'Align to Title', alignHint: 'Copy the title anchor and offsets to system and combat text without changing styles.',
       stackHint: 'Shared positions stack in order: title, system, combat.',
+      sharpText: 'Sharp text (4× sampling)',
+      sharpHint: 'Applies to all live thumbnails. Turn off for classic rendering.',
       combatColors: 'In / Out / Repairs',
       lblFontName: 'Font Family',
       lblFontSize: 'Font Size (pt)',
@@ -2679,7 +2698,7 @@ table.data-table tr:hover td { background: var(--bg-hover); }
       snapshot: {
         runtime: {
           engine: 'rust',
-          version: '1.0.10',
+          version: '1.0.11',
           pid: 18420,
           workingSetMb: 16.8,
           robinDllPresent: true,
@@ -2712,6 +2731,7 @@ table.data-table tr:hover td { background: var(--bg-hover); }
             showRepairs: true,
             showSolarSystem: true,
             showCombatText: true,
+            sharpText: true,
             showDamageEvents: true,
             incomingColor: '#FF7A70',
             outgoingColor: '#63E6BE',
@@ -3414,7 +3434,7 @@ table.data-table tr:hover td { background: var(--bg-hover); }
         `).join('')}
       </nav>
       <div class="rail-footer">
-        <span class="rail-footer-text mono" style="font-size:10.5px;color:var(--text-muted);padding-left:6px;" title="Author: black meow cat">v${esc(s?.runtime?.version || '1.0.10')} · black meow cat</span>
+        <span class="rail-footer-text mono" style="font-size:10.5px;color:var(--text-muted);padding-left:6px;" title="Author: black meow cat">v${esc(s?.runtime?.version || '1.0.11')} · black meow cat</span>
         <button class="btn xs icon-only" id="collapseRailBtn" type="button" title="${esc(STORE.railCollapsed ? t('expandRail') : t('collapseRail'))}">
           ${icon('panelLeft', 14)}
         </button>
@@ -4014,6 +4034,10 @@ table.data-table tr:hover td { background: var(--bg-hover); }
           <h2 class="card-title">${icon('edit', 15)} ${esc(t('textSettings'))}</h2>
           ${includeTitle ? `<button type="button" class="btn xs" data-align-text title="${esc(t('alignHint'))}">${esc(t('alignText'))}</button>` : ''}
         </div>
+        <label class="row" style="margin-top:10px;cursor:pointer;font-size:12px;">
+          <input type="checkbox" data-sharp-text ${combat.sharpText !== false ? 'checked' : ''} />
+          ${esc(t('sharpText'))}<span class="field-hint">${esc(t('sharpHint'))}</span>
+        </label>
         <div class="field-hint" style="margin-top:8px;">${esc(t('fontHint'))} ${esc(t('stackHint'))}</div>
         ${includeTitle && !combat.enabled && !combat.simulating ? `<p class="field-hint">${esc(t('hudDisabled'))}</p>` : ''}
         <datalist id="fontOptions">${COMMON_FONTS.map(f => `<option value="${esc(f)}">`).join('')}</datalist>
@@ -4027,6 +4051,8 @@ table.data-table tr:hover td { background: var(--bg-hover); }
   }
 
   function bindTextSettings(root) {
+    const sharp = root.querySelector('[data-sharp-text]');
+    sharp.onchange = () => patchCombat({ sharpText: sharp.checked });
     const align = root.querySelector('[data-align-text]');
     if (align) align.onclick = () => {
       const { anchor, offsetX, offsetY } = textStyle('title', STORE.state.profile, STORE.state.global.combat);
@@ -4424,7 +4450,9 @@ table.data-table tr:hover td { background: var(--bg-hover); }
 
     vp.style.width = `${dispW}px`;
     vp.style.height = `${dispH}px`;
-    shell.style.opacity = String(clamp(Number(pr.opacity ?? 0.85), 0.15, 1));
+    // Native text is an independent layered window, not part of the faded game image.
+    shell.style.setProperty('--scene-opacity', String(clamp(Number(pr.opacity ?? 0.85), 0.15, 1)));
+    frameEl.style.opacity = 'var(--scene-opacity)';
 
     frameEl.classList.toggle('visible', !!pr.showFrames);
 
@@ -4433,8 +4461,7 @@ table.data-table tr:hover td { background: var(--bg-hover); }
     const thick = clamp(Number(pr.highlightThickness || 3), 1, 12);
     const hlColor = pr.highlightColor || '#38BDF8';
     // Keep the full viewport available to the text, as on the native overlay.
-    vp.style.outline = showBorder ? `${thick}px solid ${hlColor}` : '1px solid rgba(255,255,255,0.16)';
-    vp.style.outlineOffset = showBorder ? `-${thick}px` : '-1px';
+    vp.style.setProperty('--preview-border', showBorder ? `${thick}px solid ${hlColor}` : '1px solid rgba(255,255,255,0.16)');
     vp.style.boxShadow = showBorder ? `0 0 18px ${hlColor}55` : '0 8px 24px rgba(0,0,0,0.5)';
 
     // Hover zoom preview
@@ -5874,7 +5901,7 @@ table.data-table tr:hover td { background: var(--bg-hover); }
           </div>
           <div class="inset-box" style="padding:10px 12px;">
             <div style="font-size:11px;color:var(--text-muted);">${esc(t('aboutVersionLabel'))}</div>
-            <div class="mono" style="font-weight:700;font-size:13.5px;margin-top:3px;">v${esc(s?.runtime?.version || '1.0.10')}</div>
+            <div class="mono" style="font-weight:700;font-size:13.5px;margin-top:3px;">v${esc(s?.runtime?.version || '1.0.11')}</div>
           </div>
           <div class="inset-box" style="padding:10px 12px;">
             <div style="font-size:11px;color:var(--text-muted);">${esc(t('aboutLicenseLabel'))}</div>

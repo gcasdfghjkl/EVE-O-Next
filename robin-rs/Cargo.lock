@@ -4,4 +4,4 @@ version = 4
 
 [[package]]
 name = "eve-o-preview-robin"
-version = "1.0.10"
+version = "1.0.11"

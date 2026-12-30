@@ -1,6 +1,6 @@
 //! Grayscale GDI glyphs on a per-pixel alpha surface. A color key cannot represent
 //! partially covered edge pixels and leaves a dark fringe even with outlines off.
-use std::{mem, ptr, slice};
+use std::{cell::RefCell, collections::VecDeque, mem, ptr, rc::Rc, slice};
 use windows_sys::Win32::Foundation::{COLORREF, HWND, POINT, RECT, SIZE};
 use windows_sys::Win32::Graphics::Gdi::*;
 use windows_sys::Win32::UI::WindowsAndMessaging::{UpdateLayeredWindow, ULW_ALPHA};
@@ -77,22 +77,70 @@ impl Drop for Surface {
     }
 }
 
-struct Font(HFONT);
+const SAMPLE: i32 = 4;
+
+struct Font {
+    handle: HFONT,
+    scale: i32,
+    bold: bool,
+    family: Vec<u16>,
+    px: i32,
+}
 
 impl Font {
-    unsafe fn new(face: &str, px: i32, bold: bool) -> Self {
+    unsafe fn new(face: &str, px: i32, bold: bool, sharp: bool) -> Self {
         let face = face.trim();
         let family = to_wide(if face.is_empty() { DEFAULT_OVERLAY_FONT } else { face });
         let weight = if bold { FW_BOLD } else { FW_NORMAL };
-        Self(CreateFontW(-px, 0, 0, 0, weight as i32, 0, 0, 0, DEFAULT_CHARSET as u32,
+        let scale = if sharp { SAMPLE } else { 1 };
+        let handle = CreateFontW(-px * scale, 0, 0, 0, weight as i32, 0, 0, 0, DEFAULT_CHARSET as u32,
             OUT_DEFAULT_PRECIS as u32, 0, ANTIALIASED_QUALITY as u32,
-            (DEFAULT_PITCH | FF_DONTCARE) as u32, family.as_ptr()))
+            (DEFAULT_PITCH | FF_DONTCARE) as u32, family.as_ptr());
+        Self { handle, scale, bold, family, px }
     }
 }
 
 impl Drop for Font {
-    fn drop(&mut self) { unsafe { DeleteObject(self.0); } }
+    fn drop(&mut self) { unsafe { DeleteObject(self.handle); } }
 }
+
+// Reduce only the glyph run, not the thumbnail or its background. Each output
+// sample precedes the next unread block, so we can reuse the start of the DIB.
+fn reduce_mask(pixels: &mut [u32], stride: usize) -> &mut [u32] {
+    const N: usize = SAMPLE as usize;
+    let pitch = stride * N;
+    let rows = pixels.len() / (pitch * N);
+    for y in 0..rows {
+        for x in 0..stride {
+            let mut sum = 0u32;
+            let start = (y * pitch + x) * N;
+            for dy in 0..N {
+                let i = start + dy * pitch;
+                // GDI draws white on black; all three color channels are equal.
+                for &pixel in &pixels[i..i + N] { sum += pixel & 255; }
+            }
+            pixels[y * stride + x] = (sum + (N * N / 2) as u32) / (N * N) as u32;
+        }
+    }
+    &mut pixels[..rows * stride]
+}
+
+// A mild S-curve restores contrast after area averaging. Regular weights need
+// more mid-tone lift than bold. Never apply this to the outline or background.
+const fn coverage_curve(lift: i32) -> [u8; 256] {
+    let mut table = [0; 256];
+    let mut a = 0;
+    while a <= 255 {
+        let raised = a + (lift * a * (255 - a) + 12750) / 25500;
+        let value = (5 * raised - 128 + 2) / 4;
+        table[a as usize] = if value < 0 { 0 } else if value > 255 { 255 } else { value as u8 };
+        a += 1;
+    }
+    table
+}
+
+const BOLD_COVERAGE: [u8; 256] = coverage_curve(36);
+const REGULAR_COVERAGE: [u8; 256] = coverage_curve(61);
 
 // Source-over with an unassociated COLORREF and a premultiplied BGRA destination.
 fn over(dst: u32, color: COLORREF, alpha: u8) -> u32 {
@@ -139,16 +187,16 @@ struct TextStyle<'a> {
 }
 
 impl<'a> TextStyle<'a> {
-    unsafe fn new(face: &str, pt: f64, bold: bool, edge: COLORREF, radius: i32,
+    unsafe fn new(face: &str, pt: f64, bold: bool, sharp: bool, edge: COLORREF, radius: i32,
                   anchor: &'a str, (x, y): (i32, i32)) -> Self {
         Self {
-            font: Font::new(face, (pt.clamp(8.0, 42.0) * 4.0 / 3.0).round() as i32, bold),
+            font: Font::new(face, (pt.clamp(8.0, 42.0) * 4.0 / 3.0).round() as i32, bold, sharp),
             edge, radius: radius.clamp(0, 6), anchor, offset: (x.clamp(-40, 80), y.clamp(-40, 80)),
         }
     }
 
-    unsafe fn hud(style: &HudTextStyle, anchor: &'a str) -> Self {
-        Self::new(&style.font_name, style.font_size as f64, style.bold,
+    unsafe fn hud(style: &HudTextStyle, anchor: &'a str, sharp: bool) -> Self {
+        Self::new(&style.font_name, style.font_size as f64, style.bold, sharp,
             color_to_colorref(&style.outline_color, rgb(4, 6, 10)), style.outline_width.min(6) as i32,
             anchor, (style.offset_x, style.offset_y))
     }
@@ -170,6 +218,28 @@ struct Label<'a> {
     h: i32,
 }
 
+struct GlyphMask {
+    fill: Vec<u8>,
+    stroke: Vec<u8>,
+}
+
+// Keep only small, high-resolution runs. Colors/positions change during flashes
+// and moves, but coverage does not. No HDC, HFONT or supersampled DIB is retained.
+const CACHE_RUNS: usize = 48;
+const CACHE_PIXELS: usize = 8192;
+struct CachedRun {
+    family: Vec<u16>,
+    px: i32,
+    bold: bool,
+    text: Vec<u16>,
+    bounds: (i32, i32, i32),
+    mask: Rc<GlyphMask>,
+}
+
+thread_local! {
+    static RUNS: RefCell<VecDeque<CachedRun>> = const { RefCell::new(VecDeque::new()) };
+}
+
 const FLAGS: u32 = DT_SINGLELINE | DT_NOPREFIX;
 
 impl<'a> Label<'a> {
@@ -177,39 +247,80 @@ impl<'a> Label<'a> {
                   radius: i32, anchor: &str, offset: (i32, i32)) -> Self {
         let text = to_wide(name);
         let mut rect: RECT = mem::zeroed();
-        let old = SelectObject(s.dc, font.0);
+        let old = SelectObject(s.dc, font.handle);
         DrawTextW(s.dc, text.as_ptr(), -1, &mut rect, FLAGS | DT_CALCRECT);
         SelectObject(s.dc, old);
         let anchor = normalize_anchor(anchor);
         let margin = if anchor.ends_with("center") { radius } else { offset.0.max(radius).min(s.w / 4) };
-        let w = rect.right.min((s.w - 2 * margin).max(1));
-        Self { font, text, color, edge, radius, anchor, offset, w, h: rect.bottom }
+        let w = ((rect.right + font.scale - 1) / font.scale).min((s.w - 2 * margin).max(1));
+        let h = (rect.bottom + font.scale / 2) / font.scale;
+        Self { font, text, color, edge, radius, anchor, offset, w, h }
+    }
+
+    unsafe fn mask(&self) -> Option<Rc<GlyphMask>> {
+        let r = self.radius;
+        let stride = self.w + 2 * r;
+        let scale = self.font.scale;
+        let bounds = (self.w, self.h, r);
+        let cacheable = scale == SAMPLE && self.text.len() <= 256 && self.font.family.len() <= 64
+            && stride as usize * (self.h + 2 * r) as usize <= CACHE_PIXELS;
+        if cacheable {
+            let hit = RUNS.with_borrow_mut(|runs| {
+                let index = runs.iter().position(|run| run.bounds == bounds && run.bold == self.font.bold
+                    && run.px == self.font.px && run.text == self.text && run.family == self.font.family)?;
+                let run = runs.remove(index)?;
+                let mask = Rc::clone(&run.mask);
+                runs.push_front(run);
+                Some(mask)
+            });
+            if hit.is_some() { return hit; }
+        }
+        let mut mask = Surface::new(stride * scale, (self.h + 2 * r) * scale)?;
+        mask.pixels().fill(0);
+        let old = SelectObject(mask.dc, self.font.handle);
+        if old == 0 { return None; }
+        SetBkMode(mask.dc, TRANSPARENT as i32);
+        SetTextColor(mask.dc, rgb(255, 255, 255));
+        let mut rect = RECT { left: r * scale, top: r * scale,
+            right: (r + self.w) * scale, bottom: (r + self.h) * scale };
+        let drawn = DrawTextW(mask.dc, self.text.as_ptr(), -1, &mut rect, FLAGS | DT_END_ELLIPSIS);
+        SelectObject(mask.dc, old);
+        if drawn == 0 { return None; }
+        GdiFlush();
+        let pixels = mask.pixels();
+        let pixels = if scale == SAMPLE { reduce_mask(pixels, stride as usize) } else { pixels };
+        let curve = if self.font.bold { &BOLD_COVERAGE } else { &REGULAR_COVERAGE };
+        let stroke = outline(pixels, stride as usize, r);
+        let fill = pixels.iter().map(|&p| {
+            let a = p as u8;
+            if scale == SAMPLE { curve[a as usize] } else { a }
+        }).collect();
+        let result = Rc::new(GlyphMask { fill, stroke });
+        if cacheable {
+            RUNS.with_borrow_mut(|runs| {
+                if runs.len() == CACHE_RUNS { runs.pop_back(); }
+                runs.push_front(CachedRun {
+                    family: self.font.family.clone(), px: self.font.px, bold: self.font.bold,
+                    text: self.text.clone(), bounds, mask: Rc::clone(&result),
+                });
+            });
+        }
+        Some(result)
     }
 
     unsafe fn paint(&self, s: &mut Surface, x: i32, y: i32) {
+        let Some(mask) = self.mask() else { return };
         let r = self.radius;
         let stride = self.w + 2 * r;
-        let Some(mut mask) = Surface::new(stride, self.h + 2 * r) else { return };
-        mask.pixels().fill(0);
-        let old = SelectObject(mask.dc, self.font.0);
-        SetBkMode(mask.dc, TRANSPARENT as i32);
-        SetTextColor(mask.dc, rgb(255, 255, 255));
-        let mut rect = RECT { left: r, top: r, right: r + self.w, bottom: r + self.h };
-        DrawTextW(mask.dc, self.text.as_ptr(), -1, &mut rect, FLAGS | DT_END_ELLIPSIS);
-        SelectObject(mask.dc, old);
-        GdiFlush();
-        let pixels = mask.pixels();
-        let stroke = outline(pixels, stride as usize, r);
         let (w, h) = (s.w, s.h);
         let dst = s.pixels();
-        for (i, &pixel) in pixels.iter().enumerate() {
-            let a = pixel as u8;
-            if a == 0 && stroke[i] == 0 { continue; }
+        for (i, (&a, &edge)) in mask.fill.iter().zip(&mask.stroke).enumerate() {
+            if a == 0 && edge == 0 { continue; }
             let px = x - r + i as i32 % stride;
             let py = y - r + i as i32 / stride;
             if !(0..w).contains(&px) || !(0..h).contains(&py) { continue; }
             let p = &mut dst[(py * w + px) as usize];
-            *p = over(over(*p, self.edge, stroke[i]), self.color, a);
+            *p = over(over(*p, self.edge, edge), self.color, a);
         }
     }
 }
@@ -259,17 +370,17 @@ pub(super) unsafe fn draw_labels(s: &mut Surface, d: &OverlayRenderData, title_c
     let combat;
     let mut labels = Vec::with_capacity(6);
     if d.show_title && !d.title.is_empty() {
-        title = TextStyle::new(&d.font_name, d.font_size, d.font_bold, d.outline_color, d.outline_width,
+        title = TextStyle::new(&d.font_name, d.font_size, d.font_bold, cfg.sharp_text, d.outline_color, d.outline_width,
             &d.title_position, (d.title_offset_x, d.title_offset_y));
         labels.push(title.label(s, &d.title, title_color));
     }
     let tracking = cfg.enabled || cfg.simulating;
     if tracking && cfg.show_solar_system && !stats.solar_system.is_empty() {
-        system = TextStyle::hud(&cfg.system_text, &cfg.system_position);
+        system = TextStyle::hud(&cfg.system_text, &cfg.system_position, cfg.sharp_text);
         labels.push(system.label(s, &stats.solar_system, color_to_colorref(&cfg.system_color, rgb(192, 132, 252))));
     }
     if tracking && cfg.show_combat_text {
-        combat = TextStyle::hud(&cfg.text, &cfg.overlay_position);
+        combat = TextStyle::hud(&cfg.text, &cfg.overlay_position, cfg.sharp_text);
         let mut add = |text: &str, color| labels.push(combat.label(s, text, color));
         let incoming = color_to_colorref(&cfg.incoming_color, rgb(255, 122, 112));
         let outgoing = color_to_colorref(&cfg.outgoing_color, rgb(99, 230, 190));
@@ -290,7 +401,7 @@ pub(super) unsafe fn draw_labels(s: &mut Surface, d: &OverlayRenderData, title_c
     }
     paint_stacks(s, &labels);
     if d.skipped && matches!(d.skip_style.as_str(), "badge" | "dim") {
-        let font = Font::new(DEFAULT_OVERLAY_FONT, 11, true);
+        let font = Font::new(DEFAULT_OVERLAY_FONT, 11, true, false);
         let color = if d.skip_style == "dim" { d.skip_color } else { rgb(255, 255, 255) };
         Label::new(s, &font, "SKIP", color, rgb(10, 12, 18), 1, "top-right", (0, 0)).paint(s, s.w - 37, 7);
     }
@@ -299,7 +410,7 @@ pub(super) unsafe fn draw_labels(s: &mut Surface, d: &OverlayRenderData, title_c
         for row in s.pixels().chunks_mut(w as usize).skip((h / 2 - 14).max(0) as usize).take(28) {
             if row.len() > 8 { row[4..w as usize - 4].fill(0xfffacc15); }
         }
-        let font = Font::new(DEFAULT_OVERLAY_FONT, 14, true);
+        let font = Font::new(DEFAULT_OVERLAY_FONT, 14, true, false);
         let line = Label::new(s, &font, hint, rgb(10, 14, 22), 0, 0, "middle-left", (10, 0));
         line.paint(s, 10, (h - line.h) / 2);
     }
@@ -308,6 +419,69 @@ pub(super) unsafe fn draw_labels(s: &mut Surface, d: &OverlayRenderData, title_c
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn coverage_cache_reuses_only_matching_masks_and_is_bounded() {
+        unsafe {
+            let s = Surface::new(192, 108).unwrap();
+            let font = Font::new("Segoe UI", 15, false, true);
+            let mask = |text: &str, color, radius| {
+                Label::new(&s, &font, text, color, 0, radius, "top-left", (8, 6)).mask().unwrap()
+            };
+            let first = mask("1-GBBP", 0, 2);
+            assert!(Rc::ptr_eq(&first, &mask("1-GBBP", 0xffffff, 2)));
+            assert!(!Rc::ptr_eq(&first, &mask("1-GBBP", 0, 1)));
+            for i in 0..CACHE_RUNS { mask(&format!("IN {i}/s"), 0, 1); }
+            assert_eq!(RUNS.with_borrow(|runs| runs.len()), CACHE_RUNS);
+            let reloaded = mask("1-GBBP", 0, 2);
+            assert!(!Rc::ptr_eq(&first, &reloaded));
+            assert_eq!(first.fill, reloaded.fill);
+            assert_eq!(first.stroke, reloaded.stroke);
+        }
+    }
+
+    #[test]
+    fn area_sampling_preserves_pixel_boundaries_and_stem_contrast() {
+        let mut raw = [0u32; 8 * 8];
+        for (i, p) in raw.iter_mut().enumerate() {
+            let (x, y) = (i % 8, i / 8);
+            if (y < 4 && x >= 4) || (y >= 4 && x < 2) || (y == 4 && x >= 4) { *p = 0xffffff; }
+        }
+        assert_eq!(reduce_mask(&mut raw, 2), &[0, 255, 128, 64]);
+        for curve in [&REGULAR_COVERAGE, &BOLD_COVERAGE] {
+            assert_eq!((curve[0], curve[255]), (0, 255));
+            assert!(curve.windows(2).all(|pair| pair[0] <= pair[1]));
+            assert!(curve[32] < 32 && curve[128] > 128);
+        }
+        assert!(REGULAR_COVERAGE[128] > BOLD_COVERAGE[128]);
+    }
+
+    #[test]
+    fn small_titles_gain_coverage_levels_without_rendering_rgb_fringes() {
+        unsafe {
+            let mut s = Surface::new(192, 108).unwrap();
+            let mut d = OverlayRenderData { title: "EVE - Loi Bella".into(), font_name: "Microsoft YaHei".into(),
+                font_size: 11.0, outline_width: 0, ..Default::default() };
+            d.combat_cfg.enabled = false;
+            let mut levels = |d: &OverlayRenderData| {
+                s.pixels().fill(0);
+                draw_labels(&mut s, d, 0xffffff);
+                let mut used = [false; 256];
+                for &p in s.pixels().iter() {
+                    assert_eq!(p, (p >> 24) * 0x01010101);
+                    used[(p >> 24) as usize] = true;
+                }
+                assert!(used[0] && used[255]);
+                used.into_iter().filter(|v| *v).count()
+            };
+            let stamp = d.visual_stamp();
+            let sharp = levels(&d);
+            d.combat_cfg.sharp_text = false;
+            assert!(stamp != d.visual_stamp());
+            let classic = levels(&d);
+            assert!(sharp >= 48 && classic >= 2, "sharp={sharp}, classic={classic}");
+        }
+    }
 
     #[test]
     fn nine_anchors_and_round_edges() {
@@ -344,7 +518,7 @@ mod tests {
             assert!(system.iter().all(|p| *p == (p >> 24) * 0x01010101));
             assert!(system.iter().enumerate().all(|(i, &p)| p == 0 || (i % 256 > 190 && i / 256 < 40)));
             s.pixels().fill(0);
-            let font = Font::new(DEFAULT_OVERLAY_FONT, 17, true);
+            let font = Font::new(DEFAULT_OVERLAY_FONT, 17, true, true);
             let line = Label::new(&s, &font, "Jita", 0xffffff, 0, 0, "top-right", (8, 6));
             line.paint(&mut s, 256 - 8 - line.w, 6);
             assert!(system == s.pixels());

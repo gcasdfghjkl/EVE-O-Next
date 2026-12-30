@@ -1,7 +1,7 @@
 # EVE-O Next — Architecture & IPC Contract
 
 - **Author**: `black meow cat`
-- **Version**: `1.0.10`
+- **Version**: `1.0.11`
 - **License**: `WTFPL`
 
 This contract defines the JSON RPC bridge, configuration schema, and companion NamedPipe protocol shared across:
@@ -23,7 +23,7 @@ This contract defines the JSON RPC bridge, configuration schema, and companion N
 {
   "runtime": {
     "engine": "rust",
-    "version": "1.0.10",
+    "version": "1.0.11",
     "pid": 12345,
     "workingSetMb": 18.4,
     "robinDllPresent": true,
@@ -56,6 +56,7 @@ This contract defines the JSON RPC bridge, configuration schema, and companion N
       "showRepairs": true,
       "showSolarSystem": true,
       "showCombatText": true,
+      "sharpText": true,
       "showDamageEvents": true,
       "incomingColor": "#FF7A70",
       "outgoingColor": "#63E6BE",
@@ -215,6 +216,7 @@ This contract defines the JSON RPC bridge, configuration schema, and companion N
 - `updateGlobal` `{ patch }` → merges global settings (language, theme, combat, menuTheme, menuOrder) & saves immediately
   - `combat.showSolarSystem` and `combat.showCombatText` independently hide/show overlays without changing log tracking, alerts or individual combat channels. The system name is shown as logged, without a prefix.
   - `combat.systemPosition` and `combat.overlayPosition` are independent nine-point anchors. Loading a pre-1.0.10 file copies the combat anchor for missing/empty system positions and initializes missing `systemText` from the old shared style only once.
+  - `combat.sharpText` (default `true`) enables 4×4 grayscale sampling and stroke contrast adjustment for live title, system and combat labels. It applies even to titles with tracking disabled. `false` selects classic native-size rendering.
   - `combat.systemText` holds the system style; the matching flat keys in `combat` style the combat rows. Both use the same units as the profile's `title*` fields: 8–42 pt, outline 0–6 px (0 disables it), X/Y offsets −40 to 80 px (8/6 neutral on centered axes). A shared anchor stacks title → system → combat. Align to Title copies anchor and offsets only.
 - `updateProfile` `{ patch }` → merges profile settings & applies live (thumbnails, hotkeys, FPS/audio Robin sync, CPU affinity)
 - `switchProfile` `{ name }`

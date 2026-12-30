@@ -113,6 +113,9 @@ pub struct CombatConfig {
     pub show_solar_system: bool,
     #[serde(default = "default_true")]
     pub show_combat_text: bool,
+    /// Shared by all three text layers, even with log tracking disabled.
+    #[serde(default = "default_true")]
+    pub sharp_text: bool,
     #[serde(default = "default_true")]
     pub show_damage_events: bool,
     #[serde(default = "default_incoming_color")]
@@ -172,6 +175,7 @@ impl Default for CombatConfig {
             show_repairs: true,
             show_solar_system: true,
             show_combat_text: true,
+            sharp_text: true,
             show_damage_events: true,
             incoming_color: default_incoming_color(),
             outgoing_color: default_outgoing_color(),
@@ -197,6 +201,8 @@ mod text_tests {
         assert_eq!(g.combat.system_text, g.combat.text);
         assert_eq!(g.combat.system_position, "center");
         assert!(g.combat.show_combat_text);
+        assert!(g.combat.sharp_text);
+        g.combat.sharp_text = false;
         g.combat.text = HudTextStyle::default();
         g.combat.overlay_position = "top-left".into();
         let c = ConfigStore::read_global(&serde_json::to_string(&g).unwrap()).unwrap().combat;
@@ -204,6 +210,7 @@ mod text_tests {
         assert_eq!(c.system_text.font_size, 18);
         assert_eq!(c.system_text.outline_width, 0);
         assert_eq!(c.system_position, "center");
+        assert!(!c.sharp_text);
         assert_eq!(c.text, HudTextStyle::default());
         let pinned = ConfigStore::read_global(r#"{"combat":{"systemPosition":"top-right"}}"#).unwrap();
         assert_eq!(pinned.combat.system_position, "top-right");
