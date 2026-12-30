@@ -3,7 +3,7 @@
 %include "abi.inc"
 global entry
 section .rdata
-wstr className, 'EveO.Byte.02'
+wstr className, 'EveO.Byte.03'
 wstr caption, 'EVE-O BYTE  /  x64 ASM'
 wstr cmdDemo, '--demo'
 wstr cmdTest, '--self-test'
@@ -53,6 +53,7 @@ changed: resd 1
 moving: resd 1
 dragging: resd 1
 groupMove: resd 1
+button: resd 1
 menuOpen: resd 1
 dragOrigin: resd 2
 width: resd 1
@@ -627,6 +628,7 @@ proc64 refresh
 
 %include "floating.inc"
 %include "layout.inc"
+%include "order.inc"
 %include "input.inc"
 %include "paint.inc"
 %include "check.inc"

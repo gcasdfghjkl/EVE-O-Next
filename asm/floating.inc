@@ -191,6 +191,93 @@ proc64 clampView
     cmovl r9d,[monitorInfo+24]
     done
 
+; Find one translation satisfying the work-area limits of the whole grid
+; AND every detached window. Clipping them separately would change spacing
+; at a screen edge. If no common delta exists, use normal per-view recovery.
+proc64 fitGroup
+    mov r12d,0x80000000              ; min dx, min dy
+    mov r13d,r12d
+    mov r14d,0x7fffffff              ; max dx, max dy
+    mov r15d,r14d
+    mov dword [rsp+96],0
+    ; Do not let an invisible grid constrain an entirely manual layout.
+    lea rsi,[deck]
+    mov ecx,[n]
+.grid:
+    lodsq
+    cmp dword [rax+Tile.free],0
+    je .includeGrid
+    loop .grid
+    jmp .next
+.includeGrid:
+    mov ebx,[winX]
+    mov ebp,[winY]
+    mov esi,[width]
+    mov edi,[height]
+    mov ecx,ebx
+    mov edx,ebp
+.limits:
+    call workArea
+    mov eax,[monitorInfo+20]
+    sub eax,ebx
+    cmp eax,r12d
+    cmovg r12d,eax
+    mov eax,[monitorInfo+24]
+    sub eax,ebp
+    cmp eax,r13d
+    cmovg r13d,eax
+    mov eax,[monitorInfo+28]
+    sub eax,esi
+    sub eax,ebx
+    cmp eax,r14d
+    cmovl r14d,eax
+    mov eax,[monitorInfo+32]
+    sub eax,edi
+    sub eax,ebp
+    cmp eax,r15d
+    cmovl r15d,eax
+.next:
+    mov eax,[rsp+96]
+    cmp eax,[n]
+    jae .apply
+    inc dword [rsp+96]
+    lea rdx,[deck]
+    mov rax,[rdx+rax*8]
+    cmp dword [rax+Tile.free],0
+    je .next
+    mov ebx,[rax+Tile.x]
+    mov ebp,[rax+Tile.y]
+    mov esi,[cellW]
+    add esi,4
+    mov edi,[cellH]
+    add edi,BAR+4
+    mov ecx,esi
+    mov edx,edi
+    shr ecx,1
+    shr edx,1
+    add ecx,ebx
+    add edx,ebp
+    jmp .limits
+.apply:
+    xor ecx,ecx
+    xor edx,edx
+    cmp r12d,r14d
+    jg .y
+    cmp ecx,r12d
+    cmovl ecx,r12d
+    cmp ecx,r14d
+    cmovg ecx,r14d
+.y:
+    cmp r13d,r15d
+    jg .translate
+    cmp edx,r13d
+    cmovl edx,r13d
+    cmp edx,r15d
+    cmovg edx,r15d
+.translate:
+    call moveViews
+    done
+
 proc64 closePeek
     mov qword [peekTile],0
     xor ecx,ecx

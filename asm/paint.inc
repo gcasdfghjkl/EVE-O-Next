@@ -7,6 +7,7 @@
 %define INK     0xfff7f4
 %define MINT    0xb0ff68
 %define GOLD    0x63ceff
+%define BLUE    0xffd087
 %define RED     0x9282ff
 section .rdata
 wstr face, 'Microsoft YaHei UI'
@@ -14,6 +15,8 @@ wstr mono, 'Consolas'
 wstr simTag, '演示'
 wstr idleTag, '待机'
 wstr dots, '•••'
+wstr grip, '整组'
+wstr sortTag, '排序'
 wstr absent, 'DWM  /  ...'
 section .data
 numBuf: dw '0','1',0
@@ -247,6 +250,12 @@ proc64 render
     jne .target
     mov esi,MINT
 .target:
+    cmp dword [pressed],0
+    jl .drop
+    cmp dword [groupMove],0
+    je .drop
+    mov esi,BLUE
+.drop:
     cmp ebp,[hover]
     jne .frame
     cmp ebp,[pressed]
@@ -268,6 +277,17 @@ proc64 render
     mov edx,r12d
     mov r8d,r13d
     call art
+    lea ebx,[r12+4]
+    add r13d,4
+    box ebx,r13d,34,18,BG
+    cmp dword [pinned],0
+    je .idle
+    label simTag,ebx,r13d,34,18,GOLD,smallFont,1
+    jmp .tagged
+.idle:
+    label idleTag,ebx,r13d,34,18,DIM,smallFont,1
+.tagged:
+    sub r13d,4
     jmp .caption
 .blank:
     box r12d,r13d,r14d,r15d,0x120c0a
@@ -301,23 +321,52 @@ proc64 render
 .normal:
     label numBuf,r12d,r13d,32,BAR,DIM,numFont,1
 .name:
-    lea ebx,[r12+r14-26]
-    label dots,ebx,r13d,26,BAR,DIM,smallFont,1
-    add r12d,39
-    sub r14d,65
-    cmp dword [sim],0
-    je .text
-    cmp r14d,95
+    lea ebx,[r12+r14]
+    cmp r14d,MORE_MIN
+    jb .grip
+    sub ebx,MORE_W
+    label dots,ebx,r13d,MORE_W,BAR,DIM,smallFont,1
+.grip:
+    sub ebx,GRIP_W
+    box ebx,r13d,GRIP_W,BAR,0x503529
+    ; Four-way move glyph independent of installed symbol fonts.
+    add ebx,3
+    add r13d,10
+    box ebx,r13d,13,1,BLUE
+    add ebx,6
+    sub r13d,6
+    box ebx,r13d,1,13,BLUE
+%assign i 1
+%rep 2
+    sub ebx,i
+    add r13d,i
+    box ebx,r13d,2*i+1,1,BLUE
+    add r13d,12-2*i
+    box ebx,r13d,2*i+1,1,BLUE
+    sub ebx,6-2*i
+    sub r13d,6
+    box ebx,r13d,1,2*i+1,BLUE
+    add ebx,12-2*i
+    box ebx,r13d,1,2*i+1,BLUE
+    sub ebx,6-i
+    sub r13d,6-i
+%assign i i+1
+%endrep
+%undef i
+    sub r13d,4
+    add ebx,8
+    label grip,ebx,r13d,27,BAR,0xffdfab,smallFont,1
+    sub ebx,17
+    cmp r14d,SORT_MIN
     jb .text
-    sub ebx,32
-    sub r14d,32
-    cmp dword [pinned],0
-    je .idle
-    label simTag,ebx,r13d,32,BAR,GOLD,smallFont,1
-    jmp .text
-.idle:
-    label idleTag,ebx,r13d,32,BAR,DIM,smallFont,1
+    sub ebx,SORT_W
+    label sortTag,ebx,r13d,SORT_W,BAR,MINT,smallFont,1
 .text:
+    add r12d,36
+    mov r14d,ebx
+    sub r14d,r12d
+    test r14d,r14d
+    jle .next
     label rdi+Tile.name,r12d,r13d,r14d,BAR,INK,uiFont,0
 .next:
     cmp qword [paintTile],0

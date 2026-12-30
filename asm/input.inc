@@ -8,7 +8,7 @@ wstr mLarge, '放大    +'
 wstr mSmall, '缩小    −'
 wstr mHover, '悬停放大 2×'
 wstr mDemo, '飞船演示    D'
-wstr mHelp, '右拖单窗  ·  Shift + 右拖整组  ·  左拖排序'
+wstr mHelp, '左拖「整组」一起移动  ·  右拖单窗'
 wstr mExit, '退出 BYTE    Esc'
 
 %macro item 3
@@ -20,12 +20,38 @@ wstr mExit, '退出 BYTE    Esc'
 %endmacro
 proc64 popup
     mov rdi,rcx
+    mov ebp,edx
+    mov r12d,r8d
     call closePeek
+    cmp r12d,1
+    jne .main
+    mov ecx,ebp
+    call orderMenu
+    test rax,rax
+    jz .out
+    mov rbx,rax
+    jmp .show
+.main:
     call CreatePopupMenu
     test rax,rax
     jz .out
     mov rbx,rax
     item 0,1,mFocus
+    mov ecx,ebp
+    call orderMenu
+    test rax,rax
+    jz .rest
+    mov rsi,rax
+    mov rcx,rbx
+    mov edx,0x10                    ; MF_POPUP takes a pointer-sized menu ID
+    mov r8,rax
+    lea r9,[mOrder]
+    call AppendMenuW
+    test eax,eax
+    jnz .rest
+    mov rcx,rsi
+    call DestroyMenu
+.rest:
     item 0x800,0,mHelp
     item 0,2,mArrange
     item 0,3,mCols
@@ -41,6 +67,7 @@ proc64 popup
     item 0x800,0,mHelp
     item 3,0,mHelp
     item 0,8,mExit
+.show:
     lea rcx,[rsp+96]
     call GetCursorPos
     mov dword [menuOpen],1
@@ -126,50 +153,37 @@ proc64 focusTile
 .out:
     done
 
-; Rotation moves the pilot with its HWND and DWM registration. The desktop
-; slots stay where they are, including slots manually dragged out of the grid.
-proc64 reorder
-    lea rsi,[deck]
-    mov rdi,[rsi+rcx*8]
-    mov r10,[rdi+Tile.x]
-    mov r11d,[rdi+Tile.free]
+; Input is a packed client POINT. The number badge doubles as a compact
+; sort button, even at the very smallest automatic tile size.
+proc64 captionHit
+    xor eax,eax
+    movsx edx,cx
+    sar ecx,16
+    sub ecx,[cellH]
+    sub ecx,2
+    cmp ecx,BAR
+    jae .out
     mov eax,1
-    cmp ecx,edx
-    jb .move
-    je .out
-    neg rax
-.move:
-    mov r8,rcx
-    add rcx,rax
-    mov r9,[rsi+rcx*8]
-    xchg r10,[r9+Tile.x]
-    xchg r11d,[r9+Tile.free]
-    mov [rsi+r8*8],r9
-    cmp ecx,edx
-    jne .move
-    mov [rsi+rcx*8],rdi
-    mov [rdi+Tile.x],r10
-    mov [rdi+Tile.free],r11d
-    cmp dword [sim],0
-    jne .layout
-    lea rdi,[ranks]
+    cmp edx,34
+    jl .out
+    mov ecx,[cellW]
+    add ecx,2
+    sub ecx,edx
+    mov eax,3
+    cmp dword [cellW],MORE_MIN
+    jb .grip
+    sub ecx,MORE_W
+    cmp ecx,0
+    jle .out
+.grip:
+    dec eax
+    cmp ecx,GRIP_W
+    jle .out
     xor eax,eax
-    mov ecx,COUNT
-    rep stosd
-    lea rdi,[ranks]
-    xor eax,eax
-.save:
-    mov rdx,[rsi+rax*8]
-    mov [rdx+Tile.rank],eax
-    mov ecx,[rdx+Tile.hash]
-    mov [rdi+rax*4],ecx
-    inc eax
-    cmp eax,[n]
-    jb .save
-    call rememberPositions
-    call saveLayout
-.layout:
-    call layout
+    cmp dword [cellW],SORT_MIN
+    jb .out
+    cmp ecx,GRIP_W+SORT_W
+    setle al
 .out:
     done
 
@@ -348,7 +362,19 @@ proc64 windowProc
     mov [pressed],r13d
     mov [moving],edi
     mov dword [dragging],0
+    mov dword [button],0
+    cmp edi,WM_RBUTTONDOWN
+    je .right
+    mov ecx,ebp
+    call captionHit
+    mov [button],eax
+    xor esi,esi
+    cmp eax,2
+    sete sil
+    jmp .latch
+.right:
     and esi,4                      ; MK_SHIFT
+.latch:
     mov [groupMove],esi
     movsx eax,bp
     mov [dragOrigin],eax
@@ -356,6 +382,9 @@ proc64 windowProc
     mov [dragOrigin+4],ebp
     mov rcx,rbx
     call SetCapture
+    cmp dword [groupMove],0
+    je .zero
+    invalidate
     jmp .zero
 .move:
     cmp dword [pressed],0
@@ -387,8 +416,11 @@ proc64 windowProc
     jbe .finish
 .drag:
     mov dword [dragging],1
+    cmp dword [groupMove],0
+    jne .translate
     cmp dword [moving],WM_RBUTTONDOWN
     jne .sort
+.translate:
     call moveViews
     jmp .finish
 .sort:
@@ -414,14 +446,18 @@ proc64 windowProc
     invalidate
     test r15d,r15d
     jz .click
+    cmp dword [groupMove],0
+    jne .commitGroup
     cmp edi,WM_RBUTTONUP
     je .commitMove
     cmp r14d,[n]
     jae .zero
     mov ecx,r13d
-    mov edx,r14d
-    call reorder
+    lea edx,[r14+CMD_SLOT]
+    call applyOrder
     jmp .zero
+.commitGroup:
+    call fitGroup
 .commitMove:
     call layout
     call rememberPositions
@@ -430,17 +466,20 @@ proc64 windowProc
 .click:
     cmp edi,WM_RBUTTONUP
     je .menu
-    mov eax,[cellW]
-    sub eax,24
-    cmp [dragOrigin],eax
-    jl .focus
-    mov eax,[cellH]
-    add eax,2
-    cmp [dragOrigin+4],eax
-    jl .focus
+    cmp dword [button],0
+    je .focus
 .menu:
     mov rcx,rbx
+    mov edx,r13d
+    mov r8d,[button]
     call popup
+    cmp eax,CMD_UP
+    jb .mainCommand
+    mov edx,eax
+    mov ecx,r13d
+    call applyOrder
+    jmp .zero
+.mainCommand:
     cmp eax,1
     je .focus
     cmp eax,2
@@ -468,8 +507,25 @@ proc64 windowProc
     mov dword [moving],0
     mov dword [pressed],-1
     mov dword [hover],-1
+    cmp dword [groupMove],0
+    jne .commitGroup
     jmp .commitMove
 .track:
+    mov ecx,ebp
+    call captionHit
+    test eax,eax
+    jz .picture
+    mov edx,32649                   ; IDC_HAND
+    cmp eax,2
+    jne .cursor
+    mov edx,32646                   ; IDC_SIZEALL
+.cursor:
+    xor ecx,ecx
+    call LoadCursorW
+    mov rcx,rax
+    call SetCursor
+    jmp .leave
+.picture:
     cmp dword [noPeek],0
     jne .zero
     cmp [peekTile],r12
@@ -482,6 +538,10 @@ proc64 windowProc
     call TrackMouseEvent
     jmp .zero
 .peek:
+    mov ecx,ebp
+    call captionHit
+    test eax,eax
+    jnz .zero
     cmp dword [pressed],0
     jge .zero
     cmp dword [menuOpen],0

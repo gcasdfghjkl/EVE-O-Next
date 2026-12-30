@@ -3,6 +3,7 @@
 section .rdata
 wstr staticClass, 'STATIC'
 wstr testName, 'EVE - BYTE 0'
+wstr testTen, 'EVE - BYTE 10'
 wstr renameTo, 'EVE - Pilot 新'
 wstr newTitle, 'Pilot 新'
 wstr screenshot, 'byte-demo.bmp'
@@ -15,6 +16,7 @@ reportLen equ $-report
 section .bss
 resb (-($-$$)) & 7
 fixtures: resq COUNT
+beforeDrag: resq COUNT
 
 ; Optional stdout for a redirected --probe. Never log character names.
 proc64 reportCount
@@ -111,6 +113,10 @@ proc64 selfTest
 .create:
     lea rcx,[nameBuf]
     lea rdx,[testName]
+    test ebx,ebx
+    jnz .named
+    lea rdx,[testTen]
+.named:
     mov r8d,TITLE
     call lstrcpynW
     add [nameBuf+22],bx
@@ -186,6 +192,12 @@ proc64 selfTest
     inc ebx
     cmp ebx,7
     jb .check
+    call testOrder
+    test eax,eax
+    jnz .specific
+    call testGrip
+    test eax,eax
+    jnz .specific
     inc r12d                       ; 14: render, then drag 1 -> 5 via WndProc
     call render
     test eax,eax
@@ -346,6 +358,9 @@ proc64 selfTest
     cmp dword [sim],0
     jne .cleanup
     xor r12d,r12d
+    jmp .cleanup
+.specific:
+    mov r12d,eax
 .cleanup:
     call clearDeck
     mov ebx,COUNT
@@ -358,6 +373,207 @@ proc64 selfTest
     add rsi,8
     dec ebx
     jnz .close
+    mov eax,r12d
+    done
+
+; Test actual HMENU state, every order command, stable slots and a pilot
+; rejoining after the remaining six have been rearranged.
+proc64 testOrder
+    mov r12d,22
+    xor ecx,ecx
+    call orderMenu
+    test rax,rax
+    jz .out
+    mov rbx,rax
+    mov rcx,rax
+    call GetMenuItemCount
+    cmp eax,16
+    jne .free
+    mov rcx,rbx
+    mov edx,CMD_UP
+    xor r8d,r8d
+    call GetMenuState
+    cmp eax,1
+    jne .free
+    mov rcx,rbx
+    mov edx,CMD_SLOT
+    xor r8d,r8d
+    call GetMenuState
+    cmp eax,8
+    jne .free
+    inc r12d
+.free:
+    mov rcx,rbx
+    call DestroyMenu
+    cmp r12d,22
+    je .out
+    ; A nominal string comparison would put BYTE 10 ahead of BYTE 2.
+    xor ecx,ecx
+    mov edx,CMD_ASC
+    call applyOrder
+    mov rsi,[deck+48]
+    mov rax,[fixtures]
+    cmp [rsi+Tile.hwnd],rax
+    jne .out
+    mov rdi,[deck]
+    mov rax,[fixtures+8]
+    cmp [rdi+Tile.hwnd],rax
+    jne .out
+    mov dword [rdi+Tile.free],1
+    add dword [rdi+Tile.x],4
+    mov r14,[rdi+Tile.x]
+    mov r15,[rsi+Tile.dwm]
+    xor ecx,ecx
+    mov edx,CMD_DESC
+    call applyOrder
+    cmp [deck],rsi
+    jne .out
+    cmp [rsi+Tile.x],r14
+    jne .out
+    cmp [rsi+Tile.dwm],r15
+    jne .out
+    cmp dword [rsi+Tile.free],1
+    jne .out
+    mov dword [rsi+Tile.free],0
+    mov ecx,6
+    mov edx,CMD_FIRST
+    call applyOrder
+    cmp [deck],rdi
+    jne .out
+    xor ecx,ecx
+    mov edx,CMD_DOWN
+    call applyOrder
+    cmp [deck+8],rdi
+    jne .out
+    mov ecx,1
+    mov edx,CMD_UP
+    call applyOrder
+    cmp [deck],rdi
+    jne .out
+    xor ecx,ecx
+    mov edx,CMD_LAST
+    call applyOrder
+    cmp [deck+48],rdi
+    jne .out
+    mov ecx,6
+    mov edx,CMD_SLOT+2
+    call applyOrder
+    cmp [deck+16],rdi
+    jne .out
+    inc r12d
+    xor esi,esi
+    xchg rsi,[fixtures+8]
+    call refresh
+    cmp dword [n],6
+    jne .restore
+    xor ecx,ecx
+    mov edx,CMD_ASC
+    call applyOrder
+    inc r12d
+.restore:
+    mov [fixtures+8],rsi
+    call clearDeck
+    call refresh
+    cmp r12d,24
+    je .out
+    dec r12d
+    cmp dword [n],7
+    jne .out
+    mov rax,[deck+16]
+    cmp [rax+Tile.hwnd],rsi
+    jne .out
+    mov rax,[deck]
+    mov rcx,[fixtures+16]
+    cmp [rax+Tile.hwnd],rcx
+    jne .out
+    call probe
+    mov r12d,eax
+.out:
+    mov eax,r12d
+    done
+
+; Start with one detached tile 8px left of the rest. A 12px drag past the
+; work area must move *every* HWND by 8px, even on a fast button-up.
+proc64 testGrip
+    mov r12d,25
+    mov r14,[winX]
+    mov ecx,[winX]
+    mov edx,[winY]
+    call workArea
+    mov eax,[monitorInfo+20]
+    add eax,16
+    mov [winX],eax
+    call layout
+    mov rdi,[deck]
+    sub dword [rdi+Tile.x],8
+    mov dword [rdi+Tile.free],1
+    call layout
+    lea rsi,[deck]
+    lea rbp,[beforeDrag]
+    xor ebx,ebx
+.cache:
+    mov rax,[rsi+rbx*8]
+    mov rax,[rax+Tile.x]
+    mov [rbp+rbx*8],rax
+    inc ebx
+    cmp ebx,[n]
+    jb .cache
+    mov r13d,[cellH]
+    add r13d,12
+    shl r13d,16
+    mov r13w,12
+    mov ecx,r13d
+    call captionHit
+    cmp eax,1
+    jne .out
+    mov ax,[cellW]
+    cmp ax,MORE_MIN
+    jb .compact
+    sub ax,MORE_W
+.compact:
+    sub ax,GRIP_W/2
+    mov r13w,ax
+    mov r15,[deck+24]
+    mov rcx,[r15+Tile.view]
+    mov edx,WM_LBUTTONDOWN
+    mov r8d,1
+    mov r9d,r13d
+    call SendMessageW
+    cmp dword [groupMove],1
+    jne .out
+    mov rcx,[r15+Tile.view]
+    mov edx,WM_LBUTTONUP
+    xor r8d,r8d
+    lea r9d,[r13-12]
+    call SendMessageW
+    cmp dword [pressed],-1
+    jne .out
+    cmp [deck+24],r15
+    jne .out
+    xor ebx,ebx
+.verify:
+    mov rax,[rsi+rbx*8]
+    mov rcx,[rax+Tile.view]
+    lea rdx,[rsp+96]
+    call GetWindowRect
+    test eax,eax
+    jz .out
+    mov eax,[rbp+rbx*8]
+    sub eax,8
+    cmp [rsp+96],eax
+    jne .out
+    mov eax,[rbp+rbx*8+4]
+    cmp [rsp+100],eax
+    jne .out
+    inc ebx
+    cmp ebx,[n]
+    jb .verify
+    mov dword [rdi+Tile.free],0
+    mov [winX],r14
+    call layout
+    call rememberPositions
+    xor r12d,r12d
+.out:
     mov eax,r12d
     done
 

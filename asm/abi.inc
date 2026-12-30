@@ -49,6 +49,12 @@ unwind: db 1,19,10,0
 %define TITLE 128
 %define GAP 10
 %define BAR 22
+; Right-aligned caption controls (shared by rendering and hit testing).
+%define MORE_W 20
+%define GRIP_W 44
+%define SORT_W 34
+%define MORE_MIN 192
+%define SORT_MIN 160
 %define CFG_BYTES (16+4*COUNT)
 %define FLOAT_BYTES (4+12*COUNT)
 %define WM_PAINT 0x0f
@@ -88,6 +94,7 @@ endstruc
 
 extern ExitProcess,GetModuleHandleW,GetModuleFileNameW,GetCommandLineW
 extern lstrcmpiW,lstrcmpW,lstrcpynW,CloseHandle,OpenProcess,QueryFullProcessImageNameW
+extern CompareStringEx,SetCursor,GetMenuItemCount,GetMenuState
 extern GetPrivateProfileStructW,WritePrivateProfileStructW
 extern SetProcessDPIAware,RegisterClassExW,CreateWindowExW,DestroyWindow
 extern LoadCursorW,GetMessageW,TranslateMessage,DispatchMessageW,DefWindowProcW
