@@ -11,19 +11,9 @@
 section .rdata
 wstr face, 'Microsoft YaHei UI'
 wstr mono, 'Consolas'
-wstr brand, 'BYTE'
-wstr asmTag, 'EVE-O  /  x64 ASM'
 wstr simTag, '演示'
-wstr liveTag, '实时'
 wstr idleTag, '待机'
-wstr more, '+'
-wstr less, '−'
-wstr closeBtn, '×'
-wstr demoHelp, '演示飞行   /   单击选中    拖动排序    右键移动    滚轮缩放'
-wstr idleHelp, '等待 EVE   /   自动接入游戏窗口    拖动排序    右键移动'
-wstr liveHelp, '单击切窗    拖动排序    右键移动    滚轮缩放'
-wstr brief, '拖动排序  /  右键移动'
-wstr dragHelp, '松开插入高亮位置'
+wstr dots, '•••'
 wstr absent, 'DWM  /  ...'
 section .data
 numBuf: dw '0','1',0
@@ -39,9 +29,10 @@ bitsPtr: resq 1
 brush: resq 1
 uiFont: resq 1
 numFont: resq 1
-logoFont: resq 1
-bigFont: resq 1
 smallFont: resq 1
+paintTile: resq 1
+canvasW: resd 1
+canvasH: resd 1
 paintData: resb 80
 rect: resd 4
 
@@ -108,9 +99,7 @@ proc64 initGraphics
     mov [brush],rax
     font uiFont,14,600,face
     font numFont,15,700,mono
-    font logoFont,23,700,mono
-    font bigFont,20,500,face
-    font smallFont,13,400,face
+    font smallFont,12,400,face
     done
 
 proc64 freeSurface
@@ -131,7 +120,7 @@ proc64 freeSurface
 proc64 freeGraphics
     call freeSurface
     lea rsi,[uiFont]
-    mov ebx,5
+    mov ebx,3
 .del:
     lodsq
     mov rcx,rax
@@ -141,38 +130,60 @@ proc64 freeGraphics
     done
 
 proc64 paint
-    mov rcx,[panel]
+    mov rsi,rcx
+    mov rdi,rdx
     lea rdx,[paintData]
     call BeginPaint
     mov rbx,rax
-    cmp dword [n],0
-    je .end
+    mov [paintTile],rdi
     call render
+    mov qword [paintTile],0
     test eax,eax
     jz .end
     mov rcx,rbx
     xor edx,edx
     xor r8d,r8d
-    mov r9d,[width]
-    mov eax,[height]
+    mov r9d,[canvasW]
+    mov eax,[canvasH]
     mov [rsp+32],eax
     mov rax,[dc]
     mov [rsp+40],rax
     mov qword [rsp+48],0
     mov qword [rsp+56],0
+    cmp rsi,[peek]
+    je .large
     mov qword [rsp+64],0xcc0020
     call BitBlt
+    jmp .end
+.large:
+    mov [rsp+64],r9d
+    mov eax,[canvasH]
+    mov [rsp+72],eax
+    mov qword [rsp+80],0xcc0020
+    shl r9d,1
+    shl dword [rsp+32],1
+    call StretchBlt
 .end:
-    mov rcx,[panel]
+    mov rcx,rsi
     lea rdx,[paintData]
     call EndPaint
     done
 
 proc64 render
-    mov eax,[width]
+    ; Only the offline contact sheet uses the full grid. On screen the
+    ; shared scratch DIB is exactly one thumbnail wide and one tile high.
+    mov eax,[cellW]
+    add eax,4
+    mov edx,[cellH]
+    add edx,BAR+4
+    cmp qword [paintTile],0
+    cmove eax,[width]
+    cmove edx,[height]
+    mov [canvasW],eax
+    mov [canvasH],edx
     cmp eax,[bmi+4]
     jne .resize
-    mov eax,[height]
+    mov eax,[canvasH]
     neg eax
     cmp eax,[bmi+8]
     jne .resize
@@ -180,9 +191,9 @@ proc64 render
     jne .ready
 .resize:
     call freeSurface
-    mov eax,[width]
+    mov eax,[canvasW]
     mov [bmi+4],eax
-    mov eax,[height]
+    mov eax,[canvasH]
     neg eax
     mov [bmi+8],eax
     xor ecx,ecx
@@ -208,49 +219,27 @@ proc64 render
     mov edx,1
     call SetBkMode
 .ready:
+    mov rdi,[paintTile]
+    test rdi,rdi
+    jz .sheet
+    mov ebp,[rdi+Tile.index]
+    mov r12d,2
+    mov r13d,2
+    jmp .tile
+.sheet:
     box 0,0,[width],[height],BG
-    ; A small signal meter, wordmark, and a color-coded status switch.
-    box 10,21,4,6,MINT
-    box 16,16,4,11,MINT
-    box 22,11,4,16,MINT
-    label brand,33,0,56,TOP,INK,logoFont,0
-    cmp dword [width],440
-    jb .controls
-    label asmTag,100,1,155,TOP,DIM,numFont,0
-.controls:
-    mov ebx,[width]
-    sub ebx,181
-    box ebx,7,52,26,CARD
-    cmp dword [pinned],0
-    je .auto
-    label simTag,ebx,7,52,26,GOLD,uiFont,1
-    jmp .buttons
-.auto:
-    cmp dword [sim],0
-    je .live
-    label idleTag,ebx,7,52,26,DIM,uiFont,1
-    jmp .buttons
-.live:
-    label liveTag,ebx,7,52,26,MINT,uiFont,1
-.buttons:
-    add ebx,55
-    label less,ebx,2,30,34,INK,bigFont,1
-    add ebx,30
-    label more,ebx,2,30,34,INK,bigFont,1
-    add ebx,38
-    box ebx,13,6,6,DIM
-    box ebx,21,6,6,DIM
-    add ebx,8
-    box ebx,13,6,6,DIM
-    box ebx,21,6,6,DIM
-    add ebx,14
-    label closeBtn,ebx,2,30,34,RED,bigFont,1
     xor ebp,ebp
 .tiles:
     lea rax,[deck]
     mov rdi,[rax+rbp*8]
-    mov r12d,[rdi+Tile.x]
-    mov r13d,[rdi+Tile.y]
+    mov eax,ebp
+    xor edx,edx
+    div dword [cols]
+    imul eax,[stepY]
+    imul edx,[stepX]
+    lea r12d,[rdx+2]
+    lea r13d,[rax+2]
+.tile:
     mov r14d,[cellW]
     mov r15d,[cellH]
     mov esi,LINE
@@ -276,6 +265,8 @@ proc64 render
     cmp dword [sim],0
     je .blank
     mov rcx,rdi
+    mov edx,r12d
+    mov r8d,r13d
     call art
     jmp .caption
 .blank:
@@ -310,33 +301,31 @@ proc64 render
 .normal:
     label numBuf,r12d,r13d,32,BAR,DIM,numFont,1
 .name:
+    lea ebx,[r12+r14-26]
+    label dots,ebx,r13d,26,BAR,DIM,smallFont,1
     add r12d,39
-    sub r14d,46
+    sub r14d,65
+    cmp dword [sim],0
+    je .text
+    cmp r14d,95
+    jb .text
+    sub ebx,32
+    sub r14d,32
+    cmp dword [pinned],0
+    je .idle
+    label simTag,ebx,r13d,32,BAR,GOLD,smallFont,1
+    jmp .text
+.idle:
+    label idleTag,ebx,r13d,32,BAR,DIM,smallFont,1
+.text:
     label rdi+Tile.name,r12d,r13d,r14d,BAR,INK,uiFont,0
 .next:
+    cmp qword [paintTile],0
+    jne .ok
     inc ebp
     cmp ebp,[n]
     jb .tiles
-    mov ebx,[height]
-    sub ebx,BOTTOM-2
-    mov esi,[width]
-    sub esi,16
-    lea rdi,[brief]
-    cmp esi,380
-    jb .foot
-    lea rdi,[liveHelp]
-    cmp dword [sim],0
-    je .foot
-    lea rdi,[idleHelp]
-    cmp dword [pinned],0
-    je .foot
-    lea rdi,[demoHelp]
-.foot:
-    cmp dword [pressed],0
-    jl .hint
-    lea rdi,[dragHelp]
-.hint:
-    label rdi,8,ebx,esi,28,DIM,smallFont,1
+.ok:
     mov eax,1
 .out:
     done

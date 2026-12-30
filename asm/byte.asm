@@ -3,7 +3,7 @@
 %include "abi.inc"
 global entry
 section .rdata
-wstr className, 'EveO.Byte.01'
+wstr className, 'EveO.Byte.02'
 wstr caption, 'EVE-O BYTE  /  x64 ASM'
 wstr cmdDemo, '--demo'
 wstr cmdTest, '--self-test'
@@ -14,6 +14,7 @@ wstr login, 'EVE'
 wstr iniName, 'eve-o-byte.ini'
 wstr iniSection, 'BYTE'
 wstr iniKey, 'layout1'
+wstr floatKey, 'floating1'
 wstr demo0, 'Astra'
 wstr demo1, 'Vesper'
 wstr demo2, 'Nova'
@@ -30,6 +31,8 @@ winY: dd 56
 zoom: dd 224
 columns: dd 3
 ranks: times COUNT dd 0
+noPeek: dd 0
+positions: times COUNT*3 dd 0
 pressed: dd -1
 hover: dd -1
 section .bss align=8
@@ -48,6 +51,9 @@ mode: resd 1                     ; 0: auto, 1: demo, 2: self-test, 3: snapshot, 
 ticks: resd 1
 changed: resd 1
 moving: resd 1
+dragging: resd 1
+groupMove: resd 1
+menuOpen: resd 1
 dragOrigin: resd 2
 width: resd 1
 height: resd 1
@@ -60,6 +66,10 @@ monitorInfo: resb 40
 pathBuf: resw 1024
 nameBuf: resw TITLE
 properties: resb 48
+resb (-($-$$)) & 7
+peek: resq 1
+peekTile: resq 1
+peekDwm: resq 1
 
 proc64 entry
     call SetProcessDPIAware
@@ -159,7 +169,7 @@ proc64 entry
     call RegisterClassExW
     test ax,ax
     jz .failed
-    mov ecx,0x88                    ; topmost, toolwindow
+    mov ecx,0x80                    ; hidden controller: timer and shutdown only
     lea rdx,[className]
     lea r8,[caption]
     mov r9d,0x80000000               ; WS_POPUP, initially hidden
@@ -178,12 +188,6 @@ proc64 entry
     test rax,rax
     jz .failed
     mov [panel],rax
-    mov rcx,rax
-    mov edx,33                      ; DWMWA_WINDOW_CORNER_PREFERENCE (Win11)
-    mov dword [rsp+96],3
-    lea r8,[rsp+96]
-    mov r9d,4
-    call DwmSetWindowAttribute
     call initGraphics
     cmp dword [mode],2
     je .selfTest
@@ -197,9 +201,6 @@ proc64 entry
     mov r8d,250
     xor r9d,r9d
     call SetTimer
-    mov rcx,[panel]
-    mov edx,4                       ; SW_SHOWNOACTIVATE
-    call ShowWindow
 .loop:
     lea rcx,[msg]
     xor edx,edx
@@ -218,6 +219,9 @@ proc64 entry
     jmp .checked
 .probe:
     call probe
+    test eax,eax
+    jnz .checked
+    call reportCount
     jmp .checked
 .snapshot:
     call snapshot
@@ -235,8 +239,8 @@ proc64 entry
     call ExitProcess
     done
 
-; Persist only position, size, columns and title fingerprints. Validate all
-; numbers before using a sidecar. Monitor clamping happens in layout().
+; Read the original grid preferences first, then the optional floating slots.
+; Validate sizes before use. Monitor clamping happens in layout().
 proc64 readLayout
     xor ecx,ecx
     lea rdx,[ini]
@@ -279,6 +283,21 @@ proc64 readLayout
     lea rsi,[pathBuf]
     mov ecx,CFG_BYTES/4
     rep movsd
+    ; v0.1.0 sidecars lack this key. Their order, columns and anchor still load.
+    lea rcx,[iniSection]
+    lea rdx,[floatKey]
+    lea r8,[pathBuf]
+    mov r9d,FLOAT_BYTES
+    lea rax,[ini]
+    mov [rsp+32],rax
+    call GetPrivateProfileStructW
+    test eax,eax
+    jz .out
+    lea rdi,[noPeek]
+    lea rsi,[pathBuf]
+    mov ecx,FLOAT_BYTES/4
+    rep movsd
+    and dword [noPeek],1
     jmp .out
 .disabled:
     mov word [ini],0
@@ -297,19 +316,24 @@ proc64 saveLayout
     lea rax,[ini]
     mov [rsp+32],rax
     call WritePrivateProfileStructW
+    lea rcx,[iniSection]
+    lea rdx,[floatKey]
+    lea r8,[noPeek]
+    mov r9d,FLOAT_BYTES
+    lea rax,[ini]
+    mov [rsp+32],rax
+    call WritePrivateProfileStructW
 .out:
     done
 
 ; Drop all compositor references before reusing storage or destroying the HWND.
 proc64 clearDeck
+    call closePeek
     lea rsi,[records]
     mov ebx,COUNT
 .loop:
-    mov rcx,[rsi+Tile.dwm]
-    test rcx,rcx
-    jz .next
-    call DwmUnregisterThumbnail
-.next:
+    mov rcx,rsi
+    call releaseView
     add rsi,Tile_size
     dec ebx
     jnz .loop
@@ -482,6 +506,7 @@ proc64 visit
     test eax,eax
     jz .seen
 .rename:
+    call closePeek
     lea rcx,[rdi+Tile.name]
     mov rdx,r12
     mov r8d,TITLE
@@ -503,6 +528,9 @@ proc64 visit
     inc eax
 .nonzero:
     mov [rdi+Tile.hash],eax
+    mov rcx,rdi
+    call restorePosition
+    mov eax,[rdi+Tile.hash]
     lea rsi,[ranks]
     xor ecx,ecx
 .lookup:
@@ -545,11 +573,8 @@ proc64 refresh
     inc ebx
     cmp dword [rdi+Tile.seen],0
     jne .keep
-    mov rcx,[rdi+Tile.dwm]
-    test rcx,rcx
-    jz .forget
-    call DwmUnregisterThumbnail
-.forget:
+    mov rcx,rdi
+    call releaseView
     mov ecx,Tile_size/8
     xor eax,eax
     rep stosq
@@ -600,6 +625,7 @@ proc64 refresh
 .out:
     done
 
+%include "floating.inc"
 %include "layout.inc"
 %include "input.inc"
 %include "paint.inc"

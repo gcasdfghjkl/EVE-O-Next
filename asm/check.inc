@@ -9,27 +9,98 @@ wstr screenshot, 'byte-demo.bmp'
 section .data
 bmpHeader: db 'BM'
            dd 0,0,54
+report: db 'BYTE topmost DWM windows: '
+digits: db '00',13,10
+reportLen equ $-report
 section .bss
 resb (-($-$$)) & 7
 fixtures: resq COUNT
+
+; Optional stdout for a redirected --probe. Never log character names.
+proc64 reportCount
+    mov eax,[n]
+    xor edx,edx
+    mov ecx,10
+    div ecx
+    add al,'0'
+    add dl,'0'
+    mov [digits],al
+    mov [digits+1],dl
+    mov ecx,-11
+    call GetStdHandle
+    test rax,rax
+    jz .out
+    cmp rax,-1
+    je .out
+    mov rcx,rax
+    lea rdx,[report]
+    mov r8d,reportLen
+    lea r9,[rsp+96]
+    mov qword [rsp+32],0
+    call WriteFile
+.out:
+    xor eax,eax
+    done
 
 ; Read-only live smoke test: no foreground change, screenshot or title output.
 proc64 probe
     mov eax,30
     cmp dword [sim],0
     jne .out
+    mov rcx,[panel]
+    call IsWindowVisible
+    test eax,eax
+    jnz .fail
     mov eax,31
     lea rsi,[deck]
-    mov ecx,[n]
+    xor ebx,ebx
 .check:
-    mov rdi,[rsi]
+    mov rdi,[rsi+rbx*8]
     cmp qword [rdi+Tile.dwm],0
-    je .out
+    je .fail
     cmp dword [rdi+Tile.sw],0
-    jle .out
-    add rsi,8
-    loop .check
+    jle .fail
+    mov rbp,[rdi+Tile.view]
+    cmp rbp,[panel]
+    je .fail
+    mov rcx,rbp
+    call IsWindow
+    test eax,eax
+    jz .fail
+    mov rcx,rbp
+    mov edx,4
+    call GetWindow
+    test rax,rax
+    jnz .fail
+    mov rcx,rbp
+    mov edx,-20
+    call GetWindowLongW
+    and eax,0x88
+    cmp eax,0x88
+    jne .fail
+    mov rcx,rbp
+    mov edx,-16
+    call GetWindowLongW
+    and eax,0xc0c00000
+    cmp eax,0x80000000             ; POPUP, no CHILD, no CAPTION
+    jne .fail
+    xor ecx,ecx
+.earlier:
+    cmp ecx,ebx
+    jae .unique
+    mov rdx,[rsi+rcx*8]
+    cmp rbp,[rdx+Tile.view]
+    je .fail
+    inc ecx
+    jmp .earlier
+.unique:
+    inc ebx
+    cmp ebx,[n]
+    jb .check
     xor eax,eax
+    jmp .out
+.fail:
+    mov eax,31
 .out:
     done
 
@@ -68,6 +139,31 @@ proc64 selfTest
     cmp dword [n],7
     jne .cleanup
     inc r12d                       ; 13: DWM registration + size + update
+    call probe
+    test eax,eax
+    jnz .cleanup
+    call visibleTest
+    test eax,eax
+    jz .cleanup
+    mov rcx,[deck]
+    mov rcx,[rcx+Tile.view]
+    mov edx,WM_MOUSEHOVER
+    xor r8d,r8d
+    xor r9d,r9d
+    call SendMessageW
+    cmp qword [peekDwm],0
+    je .cleanup
+    mov r13,[peek]
+    mov rcx,[deck]
+    mov rcx,[rcx+Tile.view]
+    mov edx,WM_MOUSELEAVE
+    xor r8d,r8d
+    xor r9d,r9d
+    call SendMessageW
+    mov rcx,r13
+    call IsWindow
+    test eax,eax
+    jnz .cleanup
     lea rbp,[deck]
     xor ebx,ebx
 .check:
@@ -126,15 +222,44 @@ proc64 selfTest
     jne .cleanup
     inc r12d                       ; 16: remove one source and release its DWM handle
     mov rcx,[rsi+48]
+    xor ebx,ebx
+.locate:
+    mov rdi,[rbp+rbx*8]
+    cmp [rdi+Tile.hwnd],rcx
+    je .remove
+    inc ebx
+    cmp ebx,[n]
+    jb .locate
+    jmp .cleanup
+.remove:
+    mov r13,[rdi+Tile.view]
+    ; Park another pilot off grid; its exact desktop slot must survive a
+    ; neighbor's removal, a refresh and full record destruction/recreation.
+    mov r14,[deck]
+    cmp r14,rdi
+    cmove r14,[deck+8]
+    mov dword [r14+Tile.free],1
+    add dword [r14+Tile.x],5
+    add dword [r14+Tile.y],6
+    mov r15,[r14+Tile.x]
+    call rememberPositions
+    mov rcx,[rsi+48]
     call DestroyWindow
     mov qword [rsi+48],0
     call refresh
+    mov rcx,r13
+    call IsWindow
+    test eax,eax
+    jnz .cleanup
     cmp dword [n],6
     jne .cleanup
     cmp dword [sim],0
     jne .cleanup
-    mov dword [columns],1
-    mov dword [zoom],320
+    cmp [r14+Tile.x],r15
+    jne .cleanup
+    mov r14,[r14+Tile.hwnd]
+    mov dword [columns],3
+    mov dword [zoom],224
     call layout
     inc r12d                       ; 17: cached rank after full rediscovery
     mov r13,[deck]
@@ -143,6 +268,18 @@ proc64 selfTest
     call refresh
     mov rax,[deck]
     cmp [rax+Tile.hwnd],r13
+    jne .cleanup
+    xor ebx,ebx
+.restored:
+    mov rdi,[rbp+rbx*8]
+    cmp [rdi+Tile.hwnd],r14
+    je .checkSlot
+    inc ebx
+    cmp ebx,[n]
+    jb .restored
+    jmp .cleanup
+.checkSlot:
+    cmp [rdi+Tile.x],r15
     jne .cleanup
     inc r12d                       ; 18: demo transition, no DWM handles
     mov dword [pinned],1
@@ -169,37 +306,16 @@ proc64 selfTest
     mov rax,[deck+16]
     cmp [active],rax
     jne .cleanup
-    mov r13d,[winX]
-    mov r14d,[winY]
+    call testMoving
+    test eax,eax
+    jz .cleanup
     mov rcx,[deck]
-    mov edx,WM_RBUTTONDOWN
-    call fixtureMouse
-    mov rcx,[panel]
-    mov edx,WM_MOUSEMOVE
-    mov r8d,2
-    mov rax,[deck]
-    mov r9d,[rax+Tile.y]
-    shl r9d,16
-    or r9d,[rax+Tile.x]
-    add r9d,0x0010000f             ; delta (+5,+6) from fixtureMouse
-    call SendMessageW
-    add r13d,5
-    add r14d,6
-    cmp [winX],r13d
-    jne .cleanup
-    cmp [winY],r14d
-    jne .cleanup
-    mov rcx,[deck]
-    mov edx,WM_RBUTTONUP
-    call fixtureMouse
-    cmp dword [moving],0
-    jne .cleanup
-    mov rcx,[panel]
+    mov rcx,[rcx+Tile.view]
     mov edx,WM_MOUSEWHEEL
     mov r8d,0xff880000
     xor r9d,r9d
     call SendMessageW
-    cmp dword [zoom],288
+    cmp dword [zoom],192
     jne .cleanup
     inc r12d                       ; 20: repeat resize/paint, no GDI growth
     call GdiFlush
@@ -210,7 +326,7 @@ proc64 selfTest
     mov r13d,eax
     mov ebx,40
 .stress:
-    xor dword [zoom],32            ; 256 <-> 288
+    xor dword [zoom],32            ; 192 <-> 224
     inc dword [ticks]
     call layout
     call render
@@ -246,13 +362,138 @@ proc64 selfTest
     done
 
 proc64 fixtureMouse
+    mov rax,rcx
+    cmp dword [pressed],0
+    jl .point
+    mov r8d,[pressed]
+    lea rax,[deck]
+    mov rax,[rax+r8*8]
+.point:
     mov r9d,[rcx+Tile.y]
+    sub r9d,[rax+Tile.y]
+    add r9d,10
     shl r9d,16
-    or r9d,[rcx+Tile.x]
-    add r9d,0x000a000a
-    mov rcx,[panel]
+    mov r8d,[rcx+Tile.x]
+    sub r8d,[rax+Tile.x]
+    add r8d,10
+    mov r9w,r8w
+    mov rcx,[rax+Tile.view]
     mov r8d,1
     call SendMessageW
+    done
+
+; Verify OS window coordinates, not just the cached point. Move the first
+; window alone then Shift-drag every view; the second must only move once.
+proc64 testMoving
+    mov rsi,[deck]
+    mov rdi,[deck+8]
+    mov r12,[rsi+Tile.x]
+    mov r13,[rdi+Tile.x]
+    mov r14d,[rsi+Tile.y]
+    mov r15d,[rdi+Tile.y]
+    mov ebx,2
+.press:
+    mov rcx,[rsi+Tile.view]
+    mov edx,WM_RBUTTONDOWN
+    mov r8d,ebx
+    mov r9d,0x000a000a
+    call SendMessageW
+    mov rcx,[rsi+Tile.view]
+    mov edx,WM_MOUSEMOVE
+    mov r8d,ebx
+    mov r9d,0x0010000f
+    call SendMessageW
+    mov rcx,[rsi+Tile.view]
+    mov edx,WM_RBUTTONUP
+    xor r8d,r8d
+    mov r9d,0x000a000a
+    call SendMessageW
+    cmp dword [moving],0
+    jne .fail
+    add r12d,5
+    add r14d,6
+    ; Derive Y independently so signed X cannot carry into the next DWORD.
+    mov rcx,[rsi+Tile.view]
+    lea rdx,[rsp+96]
+    call GetWindowRect
+    cmp [rsp+96],r12d
+    jne .fail
+    cmp [rsp+100],r14d
+    jne .fail
+    mov rcx,[rdi+Tile.view]
+    lea rdx,[rsp+96]
+    call GetWindowRect
+    cmp [rsp+96],r13d
+    jne .fail
+    cmp [rsp+100],r15d
+    jne .fail
+    cmp ebx,6
+    je .ok
+    mov ebx,6
+    add r13d,5
+    add r15d,6
+    jmp .press
+.ok:
+    mov eax,1
+    jmp .out
+.fail:
+    xor eax,eax
+.out:
+    done
+
+; Exercise real SW_SHOWNOACTIVATE/WM_PAINT using only the synthetic views
+; outside the desktop. All seven must be visible concurrently, no panel.
+proc64 visibleTest
+    lea rsi,[deck]
+    xor ebx,ebx
+.show:
+    mov rdi,[rsi+rbx*8]
+    mov rdi,[rdi+Tile.view]
+    mov rcx,rdi
+    xor edx,edx
+    mov r8d,-28000
+    mov r9d,-28000
+    mov qword [rsp+32],0
+    mov qword [rsp+40],0
+    mov qword [rsp+48],0x15
+    call SetWindowPos
+    mov rcx,rdi
+    mov edx,4
+    call ShowWindow
+    mov rcx,rdi
+    call UpdateWindow
+    inc ebx
+    cmp ebx,[n]
+    jb .show
+    mov rcx,[panel]
+    call IsWindowVisible
+    test eax,eax
+    jnz .fail
+    xor ebx,ebx
+.verify:
+    mov rdi,[rsi+rbx*8]
+    mov rcx,[rdi+Tile.view]
+    call IsWindowVisible
+    test eax,eax
+    jz .fail
+    inc ebx
+    cmp ebx,[n]
+    jb .verify
+    xor ebx,ebx
+.hide:
+    mov rdi,[rsi+rbx*8]
+    mov rcx,[rdi+Tile.view]
+    xor edx,edx
+    call ShowWindow
+    inc ebx
+    cmp ebx,[n]
+    jb .hide
+    call layout
+    mov eax,1
+    jmp .out
+.fail:
+    xor eax,eax
+.out:
     done
 
 proc64 snapshot

@@ -41,6 +41,8 @@ pixels: resd 112*63
     xor ebp,eax
 %endmacro
 proc64 art
+    mov [rsp+104],edx
+    mov [rsp+108],r8d
     mov r15,rcx
     mov eax,[rcx+Tile.rank]
     lea rsi,[worlds]
@@ -180,8 +182,8 @@ proc64 art
     dec edx
     jnz .line
     mov rcx,[dc]
-    mov edx,[r15+Tile.x]
-    mov r8d,[r15+Tile.y]
+    mov edx,[rsp+104]
+    mov r8d,[rsp+108]
     mov r9d,[cellW]
     mov eax,[cellH]
     mov [rsp+32],eax

@@ -1,22 +1,84 @@
-; Hit tests use the same top-left coordinates as DWM and the GDI labels.
+; All views use the same WndProc but receive client-local coordinates. During
+; capture the originating HWND, not the window under the cursor, gets events.
+section .rdata
+wstr mFocus, '切换到此客户端'
+wstr mArrange, '重新平铺全部小窗'
+wstr mCols, '切换平铺列数    C'
+wstr mLarge, '放大    +'
+wstr mSmall, '缩小    −'
+wstr mHover, '悬停放大 2×'
+wstr mDemo, '飞船演示    D'
+wstr mHelp, '右拖单窗  ·  Shift + 右拖整组  ·  左拖排序'
+wstr mExit, '退出 BYTE    Esc'
+
+%macro item 3
+    mov rcx,rbx
+    mov edx,%1
+    mov r8d,%2
+    lea r9,[%3]
+    call AppendMenuW
+%endmacro
+proc64 popup
+    mov rdi,rcx
+    call closePeek
+    call CreatePopupMenu
+    test rax,rax
+    jz .out
+    mov rbx,rax
+    item 0,1,mFocus
+    item 0x800,0,mHelp
+    item 0,2,mArrange
+    item 0,3,mCols
+    item 0,4,mLarge
+    item 0,5,mSmall
+    mov esi,[noPeek]
+    xor esi,1
+    shl esi,3
+    item esi,6,mHover
+    mov esi,[pinned]
+    shl esi,3
+    item esi,7,mDemo
+    item 0x800,0,mHelp
+    item 3,0,mHelp
+    item 0,8,mExit
+    lea rcx,[rsp+96]
+    call GetCursorPos
+    mov dword [menuOpen],1
+    mov rcx,rbx
+    mov edx,0x182                   ; TPM_RETURNCMD | NONOTIFY | RIGHTBUTTON
+    mov r8d,[rsp+96]
+    mov r9d,[rsp+100]
+    mov qword [rsp+32],0
+    mov [rsp+40],rdi
+    mov qword [rsp+48],0
+    call TrackPopupMenu
+    mov dword [menuOpen],0
+    mov esi,eax
+    mov rcx,rbx
+    call DestroyMenu
+    mov eax,esi
+.out:
+    done
+
+; ecx/edx: signed desktop point, eax: destination index or -1.
 proc64 hit
-    movsx r8d,cx
-    sar ecx,16
     lea rsi,[deck]
     xor eax,eax
 .loop:
     cmp eax,[n]
     jae .miss
     mov rdi,[rsi+rax*8]
-    mov edx,r8d
-    sub edx,[rdi+Tile.x]
-    cmp edx,[cellW]
+    mov r8d,ecx
+    sub r8d,[rdi+Tile.x]
+    mov r9d,[cellW]
+    add r9d,4
+    cmp r8d,r9d
     jae .next
-    mov edx,ecx
-    sub edx,[rdi+Tile.y]
+    mov r8d,edx
+    sub r8d,[rdi+Tile.y]
     mov r9d,[cellH]
-    add r9d,BAR
-    cmp edx,r9d
+    add r9d,BAR+4
+    cmp r8d,r9d
     jb .out
 .next:
     inc eax
@@ -41,6 +103,8 @@ proc64 focusTile
     mov rcx,rbx
     lea rdx,[rsp+96]
     call GetWindowThreadProcessId
+    test eax,eax
+    jz .out
     mov eax,[rsp+96]
     cmp eax,[rdi+Tile.pid]
     jne .out
@@ -62,10 +126,13 @@ proc64 focusTile
 .out:
     done
 
-; Insert src at dst (not a swap). Keep all other records in relative order.
+; Rotation moves the pilot with its HWND and DWM registration. The desktop
+; slots stay where they are, including slots manually dragged out of the grid.
 proc64 reorder
     lea rsi,[deck]
     mov rdi,[rsi+rcx*8]
+    mov r10,[rdi+Tile.x]
+    mov r11d,[rdi+Tile.free]
     mov eax,1
     cmp ecx,edx
     jb .move
@@ -75,10 +142,14 @@ proc64 reorder
     mov r8,rcx
     add rcx,rax
     mov r9,[rsi+rcx*8]
+    xchg r10,[r9+Tile.x]
+    xchg r11d,[r9+Tile.free]
     mov [rsi+r8*8],r9
     cmp ecx,edx
     jne .move
     mov [rsi+rcx*8],rdi
+    mov [rdi+Tile.x],r10
+    mov [rdi+Tile.free],r11d
     cmp dword [sim],0
     jne .layout
     lea rdi,[ranks]
@@ -95,10 +166,50 @@ proc64 reorder
     inc eax
     cmp eax,[n]
     jb .save
+    call rememberPositions
     call saveLayout
 .layout:
     call layout
 .out:
+    done
+
+; Incremental deltas are relative to the clicked point inside a moving view.
+; Shift is latched on press, so releasing it mid-drag cannot split the group.
+proc64 moveViews
+    mov esi,ecx
+    mov edi,edx
+    mov eax,ecx
+    or eax,edx
+    jz .done
+    lea rbp,[deck]
+    xor ebx,ebx
+    cmp dword [groupMove],0
+    je .loop
+    add [winX],esi
+    add [winY],edi
+.loop:
+    mov r12,[rbp+rbx*8]
+    cmp dword [groupMove],0
+    jne .move
+    cmp ebx,[pressed]
+    jne .next
+    mov dword [r12+Tile.free],1
+.move:
+    add [r12+Tile.x],esi
+    add [r12+Tile.y],edi
+    mov rcx,[r12+Tile.view]
+    xor edx,edx
+    mov r8d,[r12+Tile.x]
+    mov r9d,[r12+Tile.y]
+    mov qword [rsp+32],0
+    mov qword [rsp+40],0
+    mov qword [rsp+48],0x15         ; NOSIZE | NOZORDER | NOACTIVATE
+    call SetWindowPos
+.next:
+    inc ebx
+    cmp ebx,[n]
+    jb .loop
+.done:
     done
 
 proc64 windowProc
@@ -106,34 +217,66 @@ proc64 windowProc
     mov edi,edx
     mov rsi,r8
     mov rbp,r9
-    cmp edx,WM_PAINT
-    je .paint
-    cmp edx,WM_ERASEBKGND
-    je .one
-    cmp edx,WM_TIMER
+    cmp rbx,[panel]
+    jne .view
+    cmp edi,WM_TIMER
     je .tick
-    cmp edx,WM_RBUTTONDOWN
-    je .dragPanel
-    cmp edx,WM_RBUTTONUP
-    je .rightUp
-    cmp edx,WM_LBUTTONDOWN
-    je .down
-    cmp edx,WM_MOUSEMOVE
-    je .move
-    cmp edx,WM_LBUTTONUP
-    je .up
-    cmp edx,WM_CAPTURECHANGED
-    je .cancel
-    cmp edx,WM_MOUSEWHEEL
-    je .wheel
-    cmp edx,WM_DISPLAYCHANGE
+    cmp edi,WM_DISPLAYCHANGE
     je .display
-    cmp edx,WM_KEYDOWN
-    je .key
-    cmp edx,WM_CLOSE
-    je .close
-    cmp edx,WM_DESTROY
+    cmp edi,WM_DESTROY
     je .destroy
+    jmp .default
+.view:
+    cmp rbx,[peek]
+    jne .lookup
+    cmp edi,0x84                    ; WM_NCHITTEST
+    je .transparent
+    mov r12,[peekTile]
+    cmp edi,WM_PAINT
+    je .paint
+    jmp .default
+.lookup:
+    lea rax,[deck]
+    xor r13d,r13d
+.find:
+    cmp r13d,[n]
+    jae .default
+    mov r12,[rax+r13*8]
+    cmp [r12+Tile.view],rbx
+    je .dispatch
+    inc r13d
+    jmp .find
+.dispatch:
+    cmp edi,WM_PAINT
+    je .paint
+    cmp edi,WM_ERASEBKGND
+    je .one
+    cmp edi,WM_MOUSELEAVE
+    je .leave
+    cmp edi,WM_MOUSEHOVER
+    je .peek
+    cmp edi,WM_CLOSE
+    je .close
+    cmp edi,WM_CAPTURECHANGED
+    je .cancel
+    cmp dword [menuOpen],0
+    jne .default
+    cmp edi,WM_MOUSEMOVE
+    je .move
+    cmp edi,WM_LBUTTONUP
+    je .up
+    cmp edi,WM_RBUTTONUP
+    je .up
+    cmp dword [pressed],0
+    jge .default
+    cmp edi,WM_LBUTTONDOWN
+    je .down
+    cmp edi,WM_RBUTTONDOWN
+    je .down
+    cmp edi,WM_MOUSEWHEEL
+    je .wheel
+    cmp edi,WM_KEYDOWN
+    je .key
 .default:
     mov rcx,rbx
     mov edx,edi
@@ -142,10 +285,12 @@ proc64 windowProc
     call DefWindowProcW
     jmp .out
 .paint:
+    mov rcx,rbx
+    mov rdx,r12
     call paint
     jmp .zero
 .tick:
-    cmp dword [moving],0
+    cmp dword [menuOpen],0
     jne .zero
     cmp dword [pressed],0
     jge .zero
@@ -156,7 +301,6 @@ proc64 windowProc
 .checkActive:
     cmp dword [sim],0
     je .foreground
-    ; The idle placeholder stays static. Animate only an explicit demo.
     cmp dword [pinned],0
     je .zero
     invalidate
@@ -178,11 +322,12 @@ proc64 windowProc
     mov [active],rdi
     invalidate
     jmp .zero
+.display:
+    cmp dword [n],0
+    je .zero
+    call layout
+    jmp .zero
 .key:
-    cmp dword [moving],0
-    jne .zero
-    cmp dword [pressed],0
-    jge .zero
     cmp esi,27
     je .close
     cmp esi,'D'
@@ -199,33 +344,12 @@ proc64 windowProc
     call focusTile
     jmp .zero
 .down:
-    cmp dword [moving],0
-    jne .zero
-    mov eax,ebp
-    sar eax,16
-    cmp eax,TOP
-    jge .tile
-    movsx ecx,bp
-    mov eax,[width]
-    sub eax,ecx
-    cmp eax,36
-    jle .close
-    cmp eax,66
-    jle .columns
-    cmp eax,96
-    jle .plus
-    cmp eax,126
-    jle .minus
-    cmp eax,184
-    jle .demo
-.dragPanel:
-    cmp dword [pressed],0
-    jge .zero
-    cmp dword [moving],0
-    jne .zero
-    ; Track both buttons explicitly. WM_NCLBUTTONDOWN would start a system
-    ; move loop which terminates on left release, not on right release.
+    call closePeek
+    mov [pressed],r13d
     mov [moving],edi
+    mov dword [dragging],0
+    and esi,4                      ; MK_SHIFT
+    mov [groupMove],esi
     movsx eax,bp
     mov [dragOrigin],eax
     sar ebp,16
@@ -233,99 +357,153 @@ proc64 windowProc
     mov rcx,rbx
     call SetCapture
     jmp .zero
-.panelMove:
-    movsx r8d,bp
-    sub r8d,[dragOrigin]
-    add r8d,[winX]
-    mov [winX],r8d
-    sar ebp,16
-    sub ebp,[dragOrigin+4]
-    add ebp,[winY]
-    mov [winY],ebp
-    mov r9d,ebp
-    mov rcx,rbx
-    xor edx,edx
-    mov qword [rsp+32],0
-    mov qword [rsp+40],0
-    mov qword [rsp+48],0x15         ; NOSIZE | NOZORDER | NOACTIVATE
-    call SetWindowPos
-    cmp edi,WM_MOUSEMOVE
-    je .zero
-    mov dword [moving],0
-    call ReleaseCapture
-    jmp .resize
-.rightUp:
-    cmp dword [moving],WM_RBUTTONDOWN
-    je .panelMove
-    jmp .zero
-.display:
-    cmp dword [n],0
-    je .zero
-    call layout
-    jmp .zero
-.tile:
-    mov ecx,ebp
-    call hit
-    test eax,eax
-    js .dragPanel
-    mov [pressed],eax
-    mov rcx,rbx
-    call SetCapture
-    jmp .zero
 .move:
-    cmp dword [moving],0
-    jne .panelMove
     cmp dword [pressed],0
-    jl .zero
-    mov ecx,ebp
+    jl .track
+    cmp [pressed],r13d
+    jne .zero
+    jmp .gesture
+.up:
+    cmp [pressed],r13d
+    jne .zero
+    lea eax,[rdi-1]
+    cmp eax,[moving]
+    jne .zero
+.gesture:
+    movsx r14d,bp
+    mov r15d,ebp
+    sar r15d,16
+    mov ecx,r14d
+    mov edx,r15d
+    sub ecx,[dragOrigin]
+    sub edx,[dragOrigin+4]
+    cmp dword [dragging],0
+    jne .drag
+    lea eax,[rcx+3]
+    cmp eax,6
+    ja .drag
+    lea eax,[rdx+3]
+    cmp eax,6
+    jbe .finish
+.drag:
+    mov dword [dragging],1
+    cmp dword [moving],WM_RBUTTONDOWN
+    jne .sort
+    call moveViews
+    jmp .finish
+.sort:
+    mov ecx,[r12+Tile.x]
+    add ecx,r14d
+    mov edx,[r12+Tile.y]
+    add edx,r15d
     call hit
     cmp eax,[hover]
-    je .zero
+    je .finish
     mov [hover],eax
     invalidate
-    jmp .zero
-.up:
-    cmp dword [moving],WM_LBUTTONDOWN
-    je .panelMove
-    mov r12d,[pressed]
-    test r12d,r12d
-    js .zero
-    ; ReleaseCapture sends WM_CAPTURECHANGED synchronously.
+.finish:
+    cmp edi,WM_MOUSEMOVE
+    je .zero
+    ; Consume before release: WM_CAPTURECHANGED is synchronous.
+    mov r14d,[hover]
+    mov r15d,[dragging]
     mov dword [pressed],-1
+    mov dword [moving],0
     mov dword [hover],-1
     call ReleaseCapture
     invalidate
-    mov ecx,ebp
-    call hit
-    test eax,eax
-    js .zero
-    mov ecx,r12d
-    mov edx,eax
-    cmp eax,ecx
-    je .click
+    test r15d,r15d
+    jz .click
+    cmp edi,WM_RBUTTONUP
+    je .commitMove
+    cmp r14d,[n]
+    jae .zero
+    mov ecx,r13d
+    mov edx,r14d
     call reorder
     jmp .zero
+.commitMove:
+    call layout
+    call rememberPositions
+    call saveLayout
+    jmp .zero
 .click:
+    cmp edi,WM_RBUTTONUP
+    je .menu
+    mov eax,[cellW]
+    sub eax,24
+    cmp [dragOrigin],eax
+    jl .focus
+    mov eax,[cellH]
+    add eax,2
+    cmp [dragOrigin+4],eax
+    jl .focus
+.menu:
+    mov rcx,rbx
+    call popup
+    cmp eax,1
+    je .focus
+    cmp eax,2
+    je .arrange
+    cmp eax,3
+    je .columns
+    cmp eax,4
+    je .plus
+    cmp eax,5
+    je .minus
+    cmp eax,6
+    je .togglePeek
+    cmp eax,7
+    je .demo
+    cmp eax,8
+    je .close
+    jmp .zero
+.focus:
+    mov ecx,r13d
     call focusTile
     jmp .zero
 .cancel:
+    cmp [pressed],r13d
+    jne .zero
     mov dword [moving],0
     mov dword [pressed],-1
     mov dword [hover],-1
-    invalidate
+    jmp .commitMove
+.track:
+    cmp dword [noPeek],0
+    jne .zero
+    cmp [peekTile],r12
+    je .zero
+    mov dword [rsp+96],24
+    mov dword [rsp+100],3            ; TME_HOVER | TME_LEAVE
+    mov [rsp+104],rbx
+    mov dword [rsp+112],350
+    lea rcx,[rsp+96]
+    call TrackMouseEvent
     jmp .zero
-.demo:
+.peek:
     cmp dword [pressed],0
     jge .zero
+    cmp dword [menuOpen],0
+    jne .zero
+    mov rcx,r12
+    call openPeek
+    jmp .zero
+.leave:
+    cmp [peekTile],r12
+    jne .zero
+    call closePeek
+    jmp .zero
+.togglePeek:
+    xor dword [noPeek],1
+    call saveLayout
+    jmp .zero
+.demo:
     xor dword [pinned],1
     call refresh
     invalidate
     jmp .zero
 .wheel:
-    cmp dword [moving],0
-    jne .zero
-    cmp dword [pressed],0
-    jge .zero
     test esi,esi
     js .minus
 .plus:
@@ -344,15 +522,23 @@ proc64 windowProc
     cmp eax,6
     ja .reset
     cmp eax,[n]
-    jbe .resize
+    jbe .arrange
 .reset:
     mov dword [columns],1
+.arrange:
+    lea rsi,[deck]
+    mov ecx,[n]
+.clear:
+    lodsq
+    mov dword [rax+Tile.free],0
+    loop .clear
+    jmp .commitMove
 .resize:
     call layout
     call saveLayout
     jmp .zero
 .close:
-    mov rcx,rbx
+    mov rcx,[panel]
     call DestroyWindow
     jmp .zero
 .destroy:
@@ -364,6 +550,9 @@ proc64 windowProc
     xor ecx,ecx
     call PostQuitMessage
     jmp .zero
+.transparent:
+    mov eax,-1
+    jmp .out
 .one:
     mov eax,1
     jmp .out

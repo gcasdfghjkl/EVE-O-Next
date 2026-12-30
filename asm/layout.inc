@@ -1,13 +1,10 @@
 ; Fit the grid to the current monitor. Preserve the requested zoom/columns
 ; even when the monitor forces a temporary smaller size or wider layout.
 proc64 layout
-    mov rcx,[panel]
-    mov edx,2
-    call MonitorFromWindow
-    mov rcx,rax
-    lea rdx,[monitorInfo]
-    mov dword [rdx],40
-    call GetMonitorInfoW
+    call closePeek
+    mov ecx,[winX]
+    mov edx,[winY]
+    call workArea
     mov r12d,[monitorInfo+28]
     sub r12d,[monitorInfo+20]
     mov r13d,[monitorInfo+32]
@@ -26,10 +23,7 @@ proc64 layout
 .tryCols:
     mov eax,ebp
     imul eax,esi
-    add eax,GAP
-    mov edx,276
-    cmp eax,edx
-    cmovb eax,edx
+    sub eax,GAP-4
     mov [width],eax
     cmp eax,r12d
     ja .wide
@@ -38,7 +32,7 @@ proc64 layout
     xor edx,edx
     div ebp
     imul eax,edi
-    add eax,TOP+BOTTOM-GAP
+    sub eax,GAP-4
     mov [height],eax
     cmp eax,r13d
     jbe .fits
@@ -64,14 +58,14 @@ proc64 layout
     ; Extreme display: use a 4-column grid rather than loop indefinitely.
     mov ebx,96
     mov ebp,4
-    mov esi,104
-    mov edi,88
-    mov dword [width],424
+    mov esi,96+GAP
+    mov edi,54+BAR+GAP
+    mov dword [width],4*(96+GAP)-GAP+4
     mov eax,[n]
     add eax,3
     shr eax,2
-    imul eax,88
-    add eax,TOP+BOTTOM-GAP
+    imul eax,54+BAR+GAP
+    sub eax,GAP-4
     mov [height],eax
 .fits:
     mov [stepX],esi
@@ -96,38 +90,71 @@ proc64 layout
     cmp r9d,[monitorInfo+24]
     cmovl r9d,[monitorInfo+24]
     mov [winY],r9d
-    mov rcx,[panel]
-    mov rdx,-1                     ; HWND_TOPMOST
-    mov eax,[width]
-    mov [rsp+32],eax
-    mov eax,[height]
-    mov [rsp+40],eax
-    mov qword [rsp+48],0x10        ; SWP_NOACTIVATE
-    call SetWindowPos
     lea rsi,[deck]
     xor ebx,ebx
 .coords:
     mov rdi,[rsi+rbx*8]
+    mov [rdi+Tile.index],ebx
+    cmp qword [rdi+Tile.view],0
+    jne .position
+    mov ecx,0x88                     ; WS_EX_TOOLWINDOW | WS_EX_TOPMOST
+    call createView
+    test rax,rax
+    jz .next
+    mov [rdi+Tile.view],rax
+.position:
+    mov r12d,[cellW]
+    add r12d,4
+    mov r13d,[cellH]
+    add r13d,BAR+4
+    cmp dword [rdi+Tile.free],0
+    je .grid
+    mov r8d,[rdi+Tile.x]
+    mov r9d,[rdi+Tile.y]
+    mov ecx,r12d
+    mov edx,r13d
+    call clampView
+    jmp .place
+.grid:
     mov eax,ebx
     xor edx,edx
     div ebp
     imul edx,[stepX]
     imul eax,[stepY]
-    add eax,TOP
-    mov [rdi+Tile.y],eax
-    mov eax,[width]
-    mov ecx,[stepX]
-    imul ecx,ebp
-    sub eax,ecx
-    add eax,GAP
-    sar eax,1
-    add eax,edx
-    mov [rdi+Tile.x],eax
+    mov r8d,[winX]
+    add r8d,edx
+    mov r9d,[winY]
+    add r9d,eax
+.place:
+    mov [rdi+Tile.x],r8d
+    mov [rdi+Tile.y],r9d
+    mov rcx,[rdi+Tile.view]
+    xor edx,edx
+    mov [rsp+32],r12d
+    mov [rsp+40],r13d
+    mov qword [rsp+48],0x14          ; preserve z-order; never take focus
+    call SetWindowPos
     mov dword [rdi+Tile.sw],0
+.next:
     inc ebx
     cmp ebx,[n]
     jb .coords
     call updatePreviews
+    cmp dword [mode],2
+    jae .redraw
+    xor ebx,ebx
+.reveal:
+    mov rdi,[rsi+rbx*8]
+    mov rcx,[rdi+Tile.view]
+    test rcx,rcx
+    jz .skip
+    mov edx,4                       ; SW_SHOWNOACTIVATE
+    call ShowWindow
+.skip:
+    inc ebx
+    cmp ebx,[n]
+    jb .reveal
+.redraw:
     invalidate
     done
 
@@ -138,14 +165,15 @@ proc64 updatePreviews
     jne .out
     xor ebx,ebx
     lea rbp,[deck]
-    lea rsi,[properties]
 .loop:
     cmp ebx,[n]
     jae .out
     mov rdi,[rbp+rbx*8]
     cmp qword [rdi+Tile.dwm],0
     jne .measure
-    mov rcx,[panel]
+    mov rcx,[rdi+Tile.view]
+    test rcx,rcx
+    jz .next
     mov rdx,[rdi+Tile.hwnd]
     lea r8,[rdi+Tile.dwm]
     call DwmRegisterThumbnail
@@ -171,6 +199,34 @@ proc64 updatePreviews
 .fit:
     mov [rdi+Tile.sw],eax
     mov [rdi+Tile.sh],ecx
+    mov rcx,[rdi+Tile.dwm]
+    mov rdx,rdi
+    mov r8d,1
+    call fitThumbnail
+    test eax,eax
+    jns .next
+.reset:
+    mov rcx,[rdi+Tile.dwm]
+    call DwmUnregisterThumbnail
+    mov qword [rdi+Tile.dwm],0
+.next:
+    inc ebx
+    jmp .loop
+.out:
+    done
+
+; Destination coordinates are local to ONE window (or its 2x hover view).
+proc64 fitThumbnail
+    mov rbx,rcx
+    mov rdi,rdx
+    mov ebp,r8d
+    lea rsi,[properties]
+    mov eax,[rdi+Tile.sw]
+    mov ecx,[rdi+Tile.sh]
+    test eax,eax
+    jle .failed
+    test ecx,ecx
+    jle .failed
     mov r8d,[cellW]
     mov r9d,[cellH]
     imul eax,r9d
@@ -190,11 +246,15 @@ proc64 updatePreviews
     mov eax,[cellW]
     sub eax,r8d
     shr eax,1
-    add eax,[rdi+Tile.x]
+    add eax,2
     mov edx,[cellH]
     sub edx,r9d
     shr edx,1
-    add edx,[rdi+Tile.y]
+    add edx,2
+    imul eax,ebp
+    imul edx,ebp
+    imul r8d,ebp
+    imul r9d,ebp
     mov dword [rsi],0x1d
     mov [rsi+4],eax
     mov [rsi+8],edx
@@ -205,17 +265,11 @@ proc64 updatePreviews
     mov byte [rsi+36],255
     mov dword [rsi+37],1
     mov dword [rsi+41],1
-    mov rcx,[rdi+Tile.dwm]
+    mov rcx,rbx
     mov rdx,rsi
     call DwmUpdateThumbnailProperties
-    test eax,eax
-    jns .next
-.reset:
-    mov rcx,[rdi+Tile.dwm]
-    call DwmUnregisterThumbnail
-    mov qword [rdi+Tile.dwm],0
-.next:
-    inc ebx
-    jmp .loop
+    jmp .out
+.failed:
+    mov eax,-1
 .out:
     done

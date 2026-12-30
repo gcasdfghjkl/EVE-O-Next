@@ -43,18 +43,14 @@ unwind: db 1,19,10,0
     %1: dw __utf16__(%2),0
 %endmacro
 %macro invalidate 0
-    mov rcx,[panel]
-    xor edx,edx
-    xor r8d,r8d
-    call InvalidateRect
+    call repaintAll
 %endmacro
 %define COUNT 16
 %define TITLE 128
-%define TOP 40
-%define BOTTOM 32
-%define GAP 8
-%define BAR 26
+%define GAP 10
+%define BAR 22
 %define CFG_BYTES (16+4*COUNT)
+%define FLOAT_BYTES (4+12*COUNT)
 %define WM_PAINT 0x0f
 %define WM_CLOSE 0x10
 %define WM_DESTROY 2
@@ -69,10 +65,13 @@ unwind: db 1,19,10,0
 %define WM_MOUSEWHEEL 0x20a
 %define WM_CAPTURECHANGED 0x215
 %define WM_DISPLAYCHANGE 0x7e
+%define WM_MOUSEHOVER 0x2a1
+%define WM_MOUSELEAVE 0x2a3
 
 ; Records own DWM registrations. Sorting moves pointers, never copies a handle.
 struc Tile
     .hwnd: resq 1
+    .view: resq 1                  ; independent WS_POPUP, never a child
     .dwm: resq 1
     .pid: resd 1
     .seen: resd 1
@@ -80,6 +79,8 @@ struc Tile
     .rank: resd 1
     .x: resd 1
     .y: resd 1
+    .free: resd 1                  ; detached from auto-grid
+    .index: resd 1
     .sw: resd 1
     .sh: resd 1
     .name: resw TITLE
@@ -94,7 +95,9 @@ extern PostQuitMessage,SetTimer,KillTimer,SetWindowPos,ShowWindow,ShowWindowAsyn
 extern BeginPaint,EndPaint,InvalidateRect,GetGuiResources,GetCurrentProcess
 extern EnumWindows,GetWindow,GetWindowLongW,GetWindowTextW,GetWindowThreadProcessId
 extern IsWindowVisible,IsWindow,IsIconic,GetForegroundWindow,SetForegroundWindow
-extern MonitorFromWindow,GetMonitorInfoW
+extern MonitorFromPoint,GetMonitorInfoW,GetWindowRect,GetCursorPos,UpdateWindow,GetStdHandle
+extern CreatePopupMenu,AppendMenuW,TrackPopupMenu,DestroyMenu,TrackMouseEvent
+extern StretchBlt
 extern SetCapture,ReleaseCapture,SendMessageW,SetWindowTextW
 extern DrawTextW,FillRect,GetStockObject,SelectObject,DeleteObject,SetBkMode
 extern CreateFontW,SetTextColor,SetDCBrushColor,CreateCompatibleDC,DeleteDC
