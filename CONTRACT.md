@@ -1,7 +1,7 @@
 # EVE-O Next — Architecture & IPC Contract
 
 - **Author**: `black meow cat`
-- **Version**: `1.0.8`
+- **Version**: `1.0.9`
 - **License**: `WTFPL`
 
 This contract defines the JSON RPC bridge, configuration schema, and companion NamedPipe protocol shared across:
@@ -23,7 +23,7 @@ This contract defines the JSON RPC bridge, configuration schema, and companion N
 {
   "runtime": {
     "engine": "rust",
-    "version": "1.0.8",
+    "version": "1.0.9",
     "pid": 12345,
     "workingSetMb": 18.4,
     "robinDllPresent": true,

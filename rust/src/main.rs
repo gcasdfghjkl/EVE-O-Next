@@ -351,18 +351,26 @@ fn build_tray_nid(hwnd: HWND) -> NOTIFYICONDATAW {
 }
 
 fn ensure_tray_icon(hwnd: HWND) -> bool {
-    unsafe {
-        let nid = build_tray_nid(hwnd);
-        if Shell_NotifyIconW(NIM_MODIFY, &nid) != 0 {
-            return true;
+    let nid = build_tray_nid(hwnd);
+    register_tray_icon(|op| {
+        let ok = unsafe { Shell_NotifyIconW(op, &nid) != 0 };
+        #[cfg(test)]
+        if op == NIM_ADD && ok {
+            tests::TRAY_ADDS.set(tests::TRAY_ADDS.get() + 1);
         }
-        if Shell_NotifyIconW(NIM_ADD, &nid) != 0 {
-            return true;
-        }
-        // Clean up any stale shell slot and retry NIM_ADD once
-        let _ = Shell_NotifyIconW(NIM_DELETE, &nid);
-        Shell_NotifyIconW(NIM_ADD, &nid) != 0
+        ok
+    })
+}
+
+fn register_tray_icon(mut notify: impl FnMut(u32) -> bool) -> bool {
+    // BitDock can acknowledge MODIFY for a missing icon. Always send ADD first;
+    // Explorer rejects a duplicate (hWnd, uID), in which case update it in place.
+    if notify(NIM_ADD) || notify(NIM_MODIFY) {
+        return true;
     }
+    // Clean up any stale shell slot and retry NIM_ADD once.
+    notify(NIM_DELETE);
+    notify(NIM_ADD)
 }
 
 fn remove_tray_icon(hwnd: HWND) {
@@ -671,9 +679,8 @@ unsafe extern "system" fn controller_wnd_proc(hwnd: HWND, msg: u32, wparam: WPAR
                     if let Some(ref mut ctx) = *guard {
                         ctx.manager.hotkeys.set_suspended(false);
                         if ctx.manager.config.profile.minimize_to_tray {
-                            if !ctx.tray_added {
-                                ctx.tray_added = ensure_tray_icon(hwnd);
-                            }
+                            // A dock may have discarded the icon while settings were open.
+                            ctx.tray_added = ensure_tray_icon(hwnd);
                             if ctx.tray_added {
                                 // Completely destroy WebView2 controller & HWND for zero idle WebView2 RAM!
                                 ctx.ui.destroy();
@@ -696,28 +703,21 @@ unsafe extern "system" fn controller_wnd_proc(hwnd: HWND, msg: u32, wparam: WPAR
         }
         _ => {
             let tb_msg = WM_TASKBAR_CREATED_MSG.load(Ordering::Relaxed);
-            if tb_msg != 0 && msg == tb_msg {
+            let show_msg = WM_SHOW_UI_MSG.load(Ordering::Relaxed);
+            let show_ui = show_msg != 0 && msg == show_msg;
+            if (tb_msg != 0 && msg == tb_msg) || show_ui {
+                // A second launch also recovers docks that refreshed without
+                // broadcasting TaskbarCreated. Do not trust cached tray_added.
                 let added = ensure_tray_icon(hwnd);
                 CTX.with(|c| {
                     if let Ok(mut g) = c.try_borrow_mut() {
                         if let Some(ref mut ctx) = *g {
                             ctx.tray_added = added;
-                        }
-                    }
-                });
-                return 0;
-            }
-            let show_msg = WM_SHOW_UI_MSG.load(Ordering::Relaxed);
-            if show_msg != 0 && msg == show_msg {
-                CTX.with(|c| {
-                    if let Ok(mut g) = c.try_borrow_mut() {
-                        if let Some(ref mut ctx) = *g {
-                            if !ctx.tray_added {
-                                ctx.tray_added = ensure_tray_icon(hwnd);
+                            if show_ui {
+                                let _ = ctx.ui.open_or_focus();
+                                let snap = ctx.manager.build_snapshot();
+                                ctx.ui.push_state(&snap);
                             }
-                            let _ = ctx.ui.open_or_focus();
-                            let snap = ctx.manager.build_snapshot();
-                            ctx.ui.push_state(&snap);
                         }
                     }
                 });
@@ -1089,6 +1089,76 @@ mod tests {
     use crate::robin_client::{build_muted_audio_ids, JUMP_GATE_TUNNEL_IDS, LOCATION_BANNER_IDS};
     use crate::thumbnail::compute_zoomed_rect;
     use crate::win32_util::{base64_encode, normalize_hex_color};
+
+    #[test]
+    fn tray_adds_even_when_bitdock_acknowledges_every_operation() {
+        let mut calls = Vec::new();
+        assert!(register_tray_icon(|op| {
+            calls.push(op);
+            true
+        }));
+        assert_eq!(calls, [NIM_ADD]);
+    }
+
+    #[test]
+    fn tray_updates_existing_slot_without_deleting_it() {
+        let mut calls = Vec::new();
+        assert!(register_tray_icon(|op| {
+            calls.push(op);
+            op == NIM_MODIFY
+        }));
+        assert_eq!(calls, [NIM_ADD, NIM_MODIFY]);
+    }
+
+    #[test]
+    fn tray_retries_stale_slot_once_and_reports_failure() {
+        for recovered in [true, false] {
+            let mut calls = Vec::new();
+            let added = register_tray_icon(|op| {
+                calls.push(op);
+                op == NIM_DELETE || (calls.len() == 4 && recovered)
+            });
+            assert_eq!(calls, [NIM_ADD, NIM_MODIFY, NIM_DELETE, NIM_ADD]);
+            assert_eq!(added, recovered);
+        }
+    }
+
+    // BitDock can return successful placeholder rectangles for non-existent
+    // icons. Count actual accepted ADD calls instead of testing GetRect.
+    thread_local! {
+        pub(super) static TRAY_ADDS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    }
+
+    #[test]
+    #[ignore = "temporarily registers a real notification icon on the interactive desktop"]
+    fn tray_native_registration_and_recovery() {
+        unsafe {
+            let hwnd = create_controller_window();
+            assert_ne!(hwnd, 0);
+            TRAY_ADDS.set(0);
+            let added = ensure_tray_icon(hwnd);
+            let first = TRAY_ADDS.get();
+            let repeated = ensure_tray_icon(hwnd);
+            let mut recovered = Vec::new();
+            for (name, slot) in [
+                ("TaskbarCreated", &WM_TASKBAR_CREATED_MSG),
+                ("EVE_O_NEXT_SHOW_UI", &WM_SHOW_UI_MSG),
+            ] {
+                remove_tray_icon(hwnd);
+                TRAY_ADDS.set(0);
+                let msg = RegisterWindowMessageW(to_wide(name).as_ptr());
+                let previous = slot.swap(msg, Ordering::Relaxed);
+                controller_wnd_proc(hwnd, msg, 0, 0);
+                slot.store(previous, Ordering::Relaxed);
+                recovered.push(TRAY_ADDS.get());
+            }
+            remove_tray_icon(hwnd);
+            DestroyWindow(hwnd);
+            assert!(added && repeated);
+            assert_eq!(first, 1);
+            assert_eq!(recovered, [1, 1]);
+        }
+    }
 
     #[test]
     fn test_color_and_geometry_parsers() {

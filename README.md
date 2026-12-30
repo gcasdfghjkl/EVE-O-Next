@@ -2,9 +2,9 @@
 
 > **纯 Rust 原生单文件 EVE Online 多开实时预览、瞬时热键轮换与战术增强工具（Windows 10 / 11 x64）**
 >
-> **Author**: `black meow cat` · **Version**: `v1.0.8` · **License**: `WTFPL`
+> **Author**: `black meow cat` · **Version**: `v1.0.9` · **License**: `WTFPL`
 
-[![Version](https://img.shields.io/badge/version-v1.0.8-38bdf8?style=flat-square)](https://github.com/gcasdfghjkl/EVE-O-Next/releases)
+[![Version](https://img.shields.io/badge/version-v1.0.9-38bdf8?style=flat-square)](https://github.com/gcasdfghjkl/EVE-O-Next/releases)
 [![Engine](https://img.shields.io/badge/engine-100%25%20Pure%20Rust%20x64-f97316?style=flat-square)](https://www.rust-lang.org/)
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%20%2F%2011%20x64-0ea5e9?style=flat-square)](#快速上手-quick-start)
 [![Footprint](https://img.shields.io/badge/single--file-~1.47%20MB%20EXE-10b981?style=flat-square)](#性能与资源指标实测)
@@ -79,6 +79,7 @@
 3. **启动与打开主界面**：
    - 先退出旧版 `EVE-O Preview.exe`（避免全局快捷键或命名管道冲突）。
    - 双击运行 `eve-o-next.exe`。若开启了“启动最小化到托盘”，**单击或双击右下角系统托盘图标**（Windows 11 首次运行可能收在任务栏 `^` 隐藏图标托盘中，可直接拖出固定到任务栏）即可呼出设置界面；也可使用命令行 `eve-o-next.exe --no-tray-start` 强制首屏打开界面。
+   - 若 BitDock 刷新后图标消失，再次双击同一路径的 `eve-o-next.exe` 即可重新注册托盘图标并打开设置，不会启动第二个常驻实例。更新版本时，请先在设置界面点击「退出」，再启动新版。
 4. **（可选）一键导入旧版配置**：在左侧 **「配置与外观」→「一键导入旧版 EVE-O Preview 配置」** 中填入原有 `EVE-O Preview` 目录路径，点击 **立即导入配置** 即可无缝接力原有布局与热键分组。
 
 ---
@@ -152,7 +153,7 @@ EVE-O-Next/
 
 ## English Summary
 
-**EVE-O Next (`v1.0.8`)** by **`black meow cat`** is a clean-room, **100% pure native Rust (`x86_64`)** single-file (`~1.47 MB`) multi-client preview manager and instant hotkey switcher for *EVE Online* on Windows 10/11:
+**EVE-O Next (`v1.0.9`)** by **`black meow cat`** is a clean-room, **100% pure native Rust (`x86_64`)** single-file (`~1.47 MB`) multi-client preview manager and instant hotkey switcher for *EVE Online* on Windows 10/11:
 
 - **Zero `.NET` runtime, zero loose DLLs, zero SQLite disk bloat (`0 MB`), and zero idle WebView2 RAM** (`msedgewebview2.exe` processes completely terminate when closed to the system tray, leaving `~2 MB` idle / `~10.8 MB` with 7 live DWM thumbnails).
 - **Deterministic multi-monitor borderless-fullscreen hotkey cycling** with burst queue coalescing, `< 0.3 ms` synchronous active-border repainting, dedicated low-level keyboard/mouse hook thread, and full mouse middle/side button support.
