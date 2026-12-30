@@ -54,6 +54,28 @@ impl Default for GlobalSettings {
     }
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default, rename_all = "camelCase")]
+pub struct HudTextStyle {
+    pub font_name: String,
+    pub font_size: u32,
+    pub bold: bool,
+    pub outline_color: String,
+    pub outline_width: u32,
+    pub offset_x: i32,
+    pub offset_y: i32,
+}
+
+impl Default for HudTextStyle {
+    fn default() -> Self {
+        Self {
+            font_name: default_overlay_font(), font_size: 13, bold: true,
+            outline_color: "#04060A".into(), outline_width: 1,
+            offset_x: default_title_offset_x(), offset_y: default_title_offset_y(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CombatConfig {
@@ -90,6 +112,8 @@ pub struct CombatConfig {
     #[serde(default = "default_true")]
     pub show_solar_system: bool,
     #[serde(default = "default_true")]
+    pub show_combat_text: bool,
+    #[serde(default = "default_true")]
     pub show_damage_events: bool,
     #[serde(default = "default_incoming_color")]
     pub incoming_color: String,
@@ -101,15 +125,13 @@ pub struct CombatConfig {
     pub system_color: String,
     #[serde(default = "default_overlay_pos")]
     pub overlay_position: String,
-    /// Empty keeps the system on the same anchor as the combat readout.
-    #[serde(default)]
+    #[serde(default = "default_overlay_pos")]
     pub system_position: String,
-    #[serde(default = "default_overlay_font")]
-    pub font_name: String,
-    #[serde(default = "default_combat_font_size")]
-    pub font_size: u32,
-    #[serde(default = "default_combat_outline")]
-    pub outline_width: u32,
+    // Preserve the original flat combat keys for existing profiles and patches.
+    #[serde(flatten)]
+    pub text: HudTextStyle,
+    #[serde(default)]
+    pub system_text: HudTextStyle,
     #[serde(default)]
     pub simulating: bool,
 }
@@ -127,8 +149,6 @@ fn default_outgoing_color() -> String { "#63E6BE".into() }
 fn default_repair_color() -> String { "#63B3FF".into() }
 fn default_system_color() -> String { "#C084FC".into() }
 fn default_overlay_pos() -> String { "bottom-left".into() }
-fn default_combat_font_size() -> u32 { 13 }
-fn default_combat_outline() -> u32 { 1 }
 pub const DEFAULT_OVERLAY_FONT: &str = "Segoe UI";
 fn default_overlay_font() -> String { DEFAULT_OVERLAY_FONT.into() }
 
@@ -151,18 +171,42 @@ impl Default for CombatConfig {
             show_outgoing: true,
             show_repairs: true,
             show_solar_system: true,
+            show_combat_text: true,
             show_damage_events: true,
             incoming_color: default_incoming_color(),
             outgoing_color: default_outgoing_color(),
             repair_color: default_repair_color(),
             system_color: default_system_color(),
             overlay_position: default_overlay_pos(),
-            system_position: String::new(),
-            font_name: default_overlay_font(),
-            font_size: default_combat_font_size(),
-            outline_width: default_combat_outline(),
+            system_position: default_overlay_pos(),
+            text: HudTextStyle::default(),
+            system_text: HudTextStyle::default(),
             simulating: false,
         }
+    }
+}
+
+#[cfg(test)]
+mod text_tests {
+    use super::*;
+
+    #[test]
+    fn legacy_hud_is_copied_once_not_linked() {
+        let mut g = ConfigStore::read_global(r#"{"combat":{"overlayPosition":"center","systemPosition":"",
+            "fontName":"Tahoma","fontSize":18,"outlineWidth":0}}"#).unwrap();
+        assert_eq!(g.combat.system_text, g.combat.text);
+        assert_eq!(g.combat.system_position, "center");
+        assert!(g.combat.show_combat_text);
+        g.combat.text = HudTextStyle::default();
+        g.combat.overlay_position = "top-left".into();
+        let c = ConfigStore::read_global(&serde_json::to_string(&g).unwrap()).unwrap().combat;
+        assert_eq!(c.system_text.font_name, "Tahoma");
+        assert_eq!(c.system_text.font_size, 18);
+        assert_eq!(c.system_text.outline_width, 0);
+        assert_eq!(c.system_position, "center");
+        assert_eq!(c.text, HudTextStyle::default());
+        let pinned = ConfigStore::read_global(r#"{"combat":{"systemPosition":"top-right"}}"#).unwrap();
+        assert_eq!(pinned.combat.system_position, "top-right");
     }
 }
 
@@ -515,9 +559,20 @@ impl ConfigStore {
         self.profiles_dir().join(&safe).join("profile.json")
     }
 
+    fn read_global(text: &str) -> serde_json::Result<GlobalSettings> {
+        let raw: Value = serde_json::from_str(text)?;
+        let shared_style = raw["combat"].get("systemText").is_none();
+        let shared_anchor = raw["combat"]["systemPosition"].as_str().unwrap_or("").trim().is_empty();
+        let mut g: GlobalSettings = serde_json::from_value(raw)?;
+        // Snapshot the pre-1.0.10 shared values once, before any UI patch can change them.
+        if shared_style { g.combat.system_text = g.combat.text.clone(); }
+        if shared_anchor { g.combat.system_position = g.combat.overlay_position.clone(); }
+        Ok(g)
+    }
+
     pub fn load_all(&mut self) {
         if let Ok(text) = std::fs::read_to_string(self.global_path()) {
-            if let Ok(mut g) = serde_json::from_str::<GlobalSettings>(&text) {
+            if let Ok(mut g) = Self::read_global(&text) {
                 g.combat.detected_directory = detect_eve_logs_dir();
                 g.combat.simulating = false;
                 self.global = g;
@@ -1194,7 +1249,10 @@ fn apply_legacy_global_settings(global: &mut GlobalSettings, v: &Value) {
             if let Some(b) = ov.get("Repairs").and_then(|x| x.as_bool()) { global.combat.show_repairs = b; }
             if let Some(b) = ov.get("SolarSystem").and_then(|x| x.as_bool()) { global.combat.show_solar_system = b; }
             if let Some(b) = ov.get("DamageEvents").and_then(|x| x.as_bool()) { global.combat.show_damage_events = b; }
-            if let Some(n) = ov.get("FontSize").and_then(|x| x.as_u64()) { global.combat.font_size = n as u32; }
+            if let Some(n) = ov.get("FontSize").and_then(|x| x.as_u64()) {
+                global.combat.text.font_size = n.clamp(8, 42) as u32;
+                global.combat.system_text.font_size = global.combat.text.font_size;
+            }
             if let Some(s) = ov.get("SystemColor").and_then(|x| x.as_str()) {
                 global.combat.system_color = normalize_hex_color(s, "#C084FC");
             }

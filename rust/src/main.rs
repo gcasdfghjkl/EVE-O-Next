@@ -870,7 +870,9 @@ fn run_self_test() -> i32 {
         errors.push(format!("patch_profile failed: {}", e));
     }
     if let Err(e) = store.patch_global(&json!({ "combat": {
-        "systemPosition": "bottom-right", "fontName": "Consolas", "outlineWidth": 0
+        "systemPosition": "bottom-right", "fontName": "Consolas", "outlineWidth": 0,
+        "systemText": { "fontName": "Arial", "offsetX": 22, "bold": false },
+        "showCombatText": false, "offsetX": 9
     }})) {
         errors.push(format!("patch_global failed: {}", e));
     }
@@ -881,8 +883,14 @@ fn run_self_test() -> i32 {
         && reloaded.profile.title_font_name == "Tahoma"
         && reloaded.profile.title_position == "top-center"
         && reloaded.global.combat.system_position == "bottom-right"
-        && reloaded.global.combat.font_name == "Consolas"
-        && reloaded.global.combat.outline_width == 0;
+        && reloaded.global.combat.text.font_name == "Consolas"
+        && reloaded.global.combat.text.outline_width == 0
+        && reloaded.global.combat.text.offset_x == 9
+        && !reloaded.global.combat.show_combat_text
+        && reloaded.global.combat.system_text.font_name == "Arial"
+        && reloaded.global.combat.system_text.offset_x == 22
+        && !reloaded.global.combat.system_text.bold
+        && reloaded.global.combat.system_text.outline_width == 1;
     if !config_roundtrip_ok {
         errors.push("config round-trip verification mismatch".into());
     }

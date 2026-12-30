@@ -6,7 +6,7 @@ use windows_sys::Win32::Graphics::Gdi::*;
 use windows_sys::Win32::UI::WindowsAndMessaging::{UpdateLayeredWindow, ULW_ALPHA};
 
 use super::{normalize_anchor, OverlayRenderData};
-use crate::config::DEFAULT_OVERLAY_FONT;
+use crate::config::{HudTextStyle, DEFAULT_OVERLAY_FONT};
 use crate::win32_util::{color_to_colorref, rgb, to_wide};
 
 pub(super) struct Surface {
@@ -130,6 +130,34 @@ fn outline(mask: &[u32], stride: usize, radius: i32) -> Vec<u8> {
     stroke
 }
 
+struct TextStyle<'a> {
+    font: Font,
+    edge: COLORREF,
+    radius: i32,
+    anchor: &'a str,
+    offset: (i32, i32),
+}
+
+impl<'a> TextStyle<'a> {
+    unsafe fn new(face: &str, pt: f64, bold: bool, edge: COLORREF, radius: i32,
+                  anchor: &'a str, (x, y): (i32, i32)) -> Self {
+        Self {
+            font: Font::new(face, (pt.clamp(8.0, 42.0) * 4.0 / 3.0).round() as i32, bold),
+            edge, radius: radius.clamp(0, 6), anchor, offset: (x.clamp(-40, 80), y.clamp(-40, 80)),
+        }
+    }
+
+    unsafe fn hud(style: &HudTextStyle, anchor: &'a str) -> Self {
+        Self::new(&style.font_name, style.font_size as f64, style.bold,
+            color_to_colorref(&style.outline_color, rgb(4, 6, 10)), style.outline_width.min(6) as i32,
+            anchor, (style.offset_x, style.offset_y))
+    }
+
+    unsafe fn label(&self, s: &Surface, text: &str, color: COLORREF) -> Label<'_> {
+        Label::new(s, &self.font, text, color, self.edge, self.radius, self.anchor, self.offset)
+    }
+}
+
 struct Label<'a> {
     font: &'a Font,
     text: Vec<u16>,
@@ -187,11 +215,11 @@ impl<'a> Label<'a> {
 }
 
 fn position(anchor: &str, w: i32, h: i32, tw: i32, th: i32, (ox, oy): (i32, i32)) -> (i32, i32) {
+    // On centered axes the original 8/6 inset is neutral, not a shift off center.
     let x = if anchor.ends_with("right") { w - tw - ox }
-        else if anchor.ends_with("left") { ox } else { (w - tw) / 2 };
+        else if anchor.ends_with("left") { ox } else { (w - tw) / 2 + ox - 8 };
     let y = if anchor.starts_with("bottom") { h - th - oy }
-        else if anchor.starts_with("top") { oy } else { (h - th) / 2 };
-    // A negative user offset intentionally moves the title into the frame.
+        else if anchor.starts_with("top") { oy } else { (h - th) / 2 + oy - 6 };
     (if ox < 0 { x } else { x.clamp(0, (w - tw).max(0)) },
      if oy < 0 { y } else { y.clamp(0, (h - th).max(0)) })
 }
@@ -201,16 +229,24 @@ unsafe fn paint_stacks(s: &mut Surface, labels: &[Label<'_>]) {
         if labels[..idx].iter().any(|l| l.anchor == first.anchor) { continue; }
         let mut height = 0;
         let mut stack = Vec::new();
+        let mut previous_radius = 0;
         for line in labels.iter().filter(|l| l.anchor == first.anchor) {
-            let gap = (line.radius - 1).max(0) * 2;
-            if height > 0 && height + line.h > s.h { break; }
+            let gap = if stack.is_empty() { 0 } else { (previous_radius + line.radius - 2).max(0) };
+            if height > 0 && height + gap + line.h > s.h { break; }
+            height += gap;
             stack.push((line, height));
-            height += line.h + gap;
+            height += line.h;
+            previous_radius = line.radius;
         }
-        let (_, y) = position(first.anchor, s.w, s.h, first.w, height, first.offset);
+        // All lines share a baseline grid. Resolve individual shifts from the anchored
+        // edge inwards, reserving enough space for the rest of the stack.
+        let bottom = first.anchor.starts_with("bottom");
+        if bottom { stack.reverse(); }
+        let mut limit = if bottom { i32::MAX } else { i32::MIN };
         for (line, dy) in stack {
-            let (x, _) = position(line.anchor, s.w, s.h, line.w, height, line.offset);
-            line.paint(s, x, y + dy);
+            let (x, y) = position(line.anchor, s.w, s.h, line.w, height, line.offset);
+            limit = if bottom { y.min(limit) } else { y.max(limit) };
+            line.paint(s, x, limit + dy);
         }
     }
 }
@@ -218,39 +254,38 @@ unsafe fn paint_stacks(s: &mut Surface, labels: &[Label<'_>]) {
 pub(super) unsafe fn draw_labels(s: &mut Surface, d: &OverlayRenderData, title_color: COLORREF) {
     let cfg = &d.combat_cfg;
     let stats = &d.combat;
-    let title_font;
-    let hud_font;
+    let title;
+    let system;
+    let combat;
     let mut labels = Vec::with_capacity(6);
     if d.show_title && !d.title.is_empty() {
-        title_font = Font::new(&d.font_name, (d.font_size.clamp(8.0, 42.0) * 4.0 / 3.0).round() as i32, d.font_bold);
-        labels.push(Label::new(s, &title_font, &d.title, title_color, d.outline_color, d.outline_width.clamp(0, 6),
-            &d.title_position, (d.title_offset_x.clamp(-40, 80), d.title_offset_y.clamp(-40, 80))));
+        title = TextStyle::new(&d.font_name, d.font_size, d.font_bold, d.outline_color, d.outline_width,
+            &d.title_position, (d.title_offset_x, d.title_offset_y));
+        labels.push(title.label(s, &d.title, title_color));
     }
-    if cfg.enabled || cfg.simulating {
-        hud_font = Font::new(&cfg.font_name, (cfg.font_size.clamp(9, 28) as f64 * 1.25).round() as i32, true);
-        let mut add = |text: &str, color, anchor: &str| {
-            labels.push(Label::new(s, &hud_font, text, color, rgb(4, 6, 10), cfg.outline_width.min(3) as i32, anchor, (8, 6)));
-        };
-        let hud = &cfg.overlay_position;
+    let tracking = cfg.enabled || cfg.simulating;
+    if tracking && cfg.show_solar_system && !stats.solar_system.is_empty() {
+        system = TextStyle::hud(&cfg.system_text, &cfg.system_position);
+        labels.push(system.label(s, &stats.solar_system, color_to_colorref(&cfg.system_color, rgb(192, 132, 252))));
+    }
+    if tracking && cfg.show_combat_text {
+        combat = TextStyle::hud(&cfg.text, &cfg.overlay_position);
+        let mut add = |text: &str, color| labels.push(combat.label(s, text, color));
         let incoming = color_to_colorref(&cfg.incoming_color, rgb(255, 122, 112));
         let outgoing = color_to_colorref(&cfg.outgoing_color, rgb(99, 230, 190));
-        if cfg.show_solar_system && !stats.solar_system.is_empty() {
-            let anchor = if cfg.system_position.trim().is_empty() { hud } else { &cfg.system_position };
-            add(&stats.solar_system, color_to_colorref(&cfg.system_color, rgb(192, 132, 252)), anchor);
-        }
         if cfg.show_incoming && stats.incoming_dps > 0.0 {
-            add(&format!("IN {:.0}/s", stats.incoming_dps), incoming, hud);
+            add(&format!("IN {:.0}/s", stats.incoming_dps), incoming);
         }
         if cfg.show_outgoing && stats.outgoing_dps > 0.0 {
-            add(&format!("OUT {:.0}/s", stats.outgoing_dps), outgoing, hud);
+            add(&format!("OUT {:.0}/s", stats.outgoing_dps), outgoing);
         }
         let rep = stats.incoming_rep + stats.outgoing_rep;
         if cfg.show_repairs && rep > 0.0 {
-            add(&format!("REP +{rep:.0}/s"), color_to_colorref(&cfg.repair_color, rgb(99, 179, 255)), hud);
+            add(&format!("REP +{rep:.0}/s"), color_to_colorref(&cfg.repair_color, rgb(99, 179, 255)));
         }
         if cfg.show_damage_events && !stats.latest_event_line.is_empty() {
             let color = if stats.latest_event_line.starts_with('-') { incoming } else { outgoing };
-            add(&stats.latest_event_line, color, hud);
+            add(&stats.latest_event_line, color);
         }
     }
     paint_stacks(s, &labels);
@@ -299,7 +334,7 @@ mod tests {
             let mut d = OverlayRenderData { show_title: false, ..Default::default() };
             d.combat.solar_system = "Jita".into();
             d.combat_cfg.system_position = "top-right".into();
-            d.combat_cfg.outline_width = 0;
+            d.combat_cfg.system_text.outline_width = 0;
             d.combat_cfg.system_color = "#FFFFFF".into();
             s.begin_shapes();
             s.finish_shapes();
@@ -309,12 +344,12 @@ mod tests {
             assert!(system.iter().all(|p| *p == (p >> 24) * 0x01010101));
             assert!(system.iter().enumerate().all(|(i, &p)| p == 0 || (i % 256 > 190 && i / 256 < 40)));
             s.pixels().fill(0);
-            let font = Font::new(DEFAULT_OVERLAY_FONT, 16, true);
+            let font = Font::new(DEFAULT_OVERLAY_FONT, 17, true);
             let line = Label::new(&s, &font, "Jita", 0xffffff, 0, 0, "top-right", (8, 6));
             line.paint(&mut s, 256 - 8 - line.w, 6);
             assert!(system == s.pixels());
 
-            d.combat_cfg.system_position.clear();
+            d.combat_cfg.system_position = "bottom-left".into();
             d.combat_cfg.overlay_position = "bottom-left".into();
             d.combat.incoming_dps = 100.0;
             d.show_title = true;
@@ -330,20 +365,58 @@ mod tests {
     }
 
     #[test]
-    fn old_settings_follow_hud_and_style_changes_trigger_redraw() {
+    fn independent_styles_and_visibility_trigger_redraw() {
         let mut d = OverlayRenderData::default();
-        d.combat_cfg = serde_json::from_str(r#"{"overlayPosition":"center","fontSize":14}"#).unwrap();
-        assert!(d.combat_cfg.system_position.is_empty());
-        assert_eq!(d.combat_cfg.font_name, "Segoe UI");
-        assert_eq!(d.combat_cfg.outline_width, 1);
         let old = d.visual_stamp();
-        d.combat_cfg.font_name = "Arial".into();
+        d.combat_cfg.text.font_name = "Arial".into();
         assert!(d.visual_stamp() != old);
         let old = d.visual_stamp();
         d.combat_cfg.system_position = "middle-right".into();
         assert!(d.visual_stamp() != old);
         let old = d.visual_stamp();
-        d.combat_cfg.outline_width = 0;
+        d.combat_cfg.system_text.outline_width = 0;
         assert!(d.visual_stamp() != old);
+        let old = d.visual_stamp();
+        d.combat_cfg.show_combat_text = false;
+        assert!(d.visual_stamp() != old);
+    }
+
+    #[test]
+    fn equal_styles_align_and_offsets_do_not_leak_between_layers() {
+        unsafe {
+            let mut s = Surface::new(320, 180).unwrap();
+            let mut d = OverlayRenderData { title: "IN 100/s".into(), ..Default::default() };
+            d.combat.solar_system = d.title.clone();
+            d.combat.incoming_dps = 100.0;
+            d.combat_cfg.system_color = "#00FF00".into();
+            d.combat_cfg.incoming_color = "#0000FF".into();
+            let mut bounds = |d: &OverlayRenderData| {
+                s.pixels().fill(0);
+                draw_labels(&mut s, d, rgb(255, 0, 0));
+                [0xffff0000, 0xff00ff00, 0xff0000ff].map(|c| {
+                    let mut pixels = s.pixels().iter().enumerate().filter(|(_, p)| **p == c);
+                    pixels.next().map(|(i, _)| (i % 320, i / 320))
+                })
+            };
+            for anchor in ["top-left", "center", "bottom-right"] {
+                d.title_position = anchor.into();
+                d.combat_cfg.system_position = anchor.into();
+                d.combat_cfg.overlay_position = anchor.into();
+                let [t, s, c] = bounds(&d).map(Option::unwrap);
+                assert_eq!((t.0, t.0), (s.0, c.0));
+                assert!(t.1 < s.1 && s.1 < c.1);
+            }
+            d.combat_cfg.system_position = "top-left".into();
+            let [t, sys, c] = bounds(&d);
+            d.combat_cfg.system_text.offset_x += 12;
+            d.combat_cfg.system_text.offset_y += 7;
+            let (x, y) = sys.unwrap();
+            assert_eq!(bounds(&d), [t, Some((x + 12, y + 7)), c]);
+            d.combat_cfg.show_combat_text = false;
+            d.show_title = false;
+            assert_eq!(bounds(&d), [None, Some((x + 12, y + 7)), None]);
+            d.combat_cfg.show_solar_system = false;
+            assert_eq!(bounds(&d), [None; 3]);
+        }
     }
 }

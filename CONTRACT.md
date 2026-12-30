@@ -1,7 +1,7 @@
 # EVE-O Next — Architecture & IPC Contract
 
 - **Author**: `black meow cat`
-- **Version**: `1.0.9`
+- **Version**: `1.0.10`
 - **License**: `WTFPL`
 
 This contract defines the JSON RPC bridge, configuration schema, and companion NamedPipe protocol shared across:
@@ -23,7 +23,7 @@ This contract defines the JSON RPC bridge, configuration schema, and companion N
 {
   "runtime": {
     "engine": "rust",
-    "version": "1.0.9",
+    "version": "1.0.10",
     "pid": 12345,
     "workingSetMb": 18.4,
     "robinDllPresent": true,
@@ -55,16 +55,25 @@ This contract defines the JSON RPC bridge, configuration schema, and companion N
       "showOutgoing": true,
       "showRepairs": true,
       "showSolarSystem": true,
+      "showCombatText": true,
       "showDamageEvents": true,
       "incomingColor": "#FF7A70",
       "outgoingColor": "#63E6BE",
       "repairColor": "#63B3FF",
       "systemColor": "#C084FC",
       "overlayPosition": "bottom-left",
-      "systemPosition": "",
+      "systemPosition": "bottom-left",
       "fontName": "Segoe UI",
       "fontSize": 13,
+      "bold": true,
+      "outlineColor": "#04060A",
       "outlineWidth": 1,
+      "offsetX": 8,
+      "offsetY": 6,
+      "systemText": {
+        "fontName": "Segoe UI", "fontSize": 13, "bold": true,
+        "outlineColor": "#04060A", "outlineWidth": 1, "offsetX": 8, "offsetY": 6
+      },
       "simulating": false
     }
   },
@@ -204,8 +213,9 @@ This contract defines the JSON RPC bridge, configuration schema, and companion N
 
 - `getState` → returns `FullAppSnapshot`
 - `updateGlobal` `{ patch }` → merges global settings (language, theme, combat, menuTheme, menuOrder) & saves immediately
-  - `combat.systemPosition` uses the same nine anchors as `overlayPosition`; missing or `""` follows the HUD. Lines sharing an anchor stack in title → system → combat order. The system name is shown as logged, without a prefix.
-  - `combat.fontName` and `combat.fontSize` (9–28) apply to system and combat text. `combat.outlineWidth` is 0–3 px; profile `titleOutlineWidth` is 0–6 px. Zero disables the outline.
+  - `combat.showSolarSystem` and `combat.showCombatText` independently hide/show overlays without changing log tracking, alerts or individual combat channels. The system name is shown as logged, without a prefix.
+  - `combat.systemPosition` and `combat.overlayPosition` are independent nine-point anchors. Loading a pre-1.0.10 file copies the combat anchor for missing/empty system positions and initializes missing `systemText` from the old shared style only once.
+  - `combat.systemText` holds the system style; the matching flat keys in `combat` style the combat rows. Both use the same units as the profile's `title*` fields: 8–42 pt, outline 0–6 px (0 disables it), X/Y offsets −40 to 80 px (8/6 neutral on centered axes). A shared anchor stacks title → system → combat. Align to Title copies anchor and offsets only.
 - `updateProfile` `{ patch }` → merges profile settings & applies live (thumbnails, hotkeys, FPS/audio Robin sync, CPU affinity)
 - `switchProfile` `{ name }`
 - `createProfile` `{ name, cloneFrom? }`

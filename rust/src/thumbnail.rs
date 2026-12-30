@@ -42,7 +42,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 static CONTEXT_MENU_OPEN: AtomicBool = AtomicBool::new(false);
 
 use crate::combat_log::CharacterCombatSummary;
-use crate::config::{CombatConfig, ProfileConfig, RegionConfig};
+use crate::config::{CombatConfig, HudTextStyle, ProfileConfig, RegionConfig};
 use crate::win32_util::{color_to_colorref, rgb, to_wide};
 
 // Custom messages posted from ThumbnailWindow / RegionWindow back to AppManager's message window
@@ -170,9 +170,8 @@ struct OverlayVisualStamp {
     show_events: bool,
     hud_pos: String,
     system_pos: String,
-    hud_font: String,
-    hud_font_size: u32,
-    hud_outline: u32,
+    hud_text: HudTextStyle,
+    system_text: HudTextStyle,
     in_col: String,
     out_col: String,
     rep_col: String,
@@ -186,7 +185,8 @@ struct OverlayVisualStamp {
 
 impl OverlayRenderData {
     fn visual_stamp(&self) -> OverlayVisualStamp {
-        let hud_on = self.combat_cfg.enabled || self.combat_cfg.simulating;
+        let tracking = self.combat_cfg.enabled || self.combat_cfg.simulating;
+        let hud_on = tracking && self.combat_cfg.show_combat_text;
         let flash_on = self.combat.flashing && self.combat.flash_intensity > 0.04;
         OverlayVisualStamp {
             title: self.title.clone(),
@@ -210,7 +210,7 @@ impl OverlayRenderData {
             selected: self.selected,
             dock_hint: self.dock_hint.clone(),
             combat_enabled: hud_on,
-            solar_system: if hud_on && self.combat_cfg.show_solar_system {
+            solar_system: if tracking && self.combat_cfg.show_solar_system {
                 self.combat.solar_system.clone()
             } else {
                 String::new()
@@ -242,9 +242,8 @@ impl OverlayRenderData {
             show_events: self.combat_cfg.show_damage_events,
             hud_pos: self.combat_cfg.overlay_position.clone(),
             system_pos: self.combat_cfg.system_position.clone(),
-            hud_font: self.combat_cfg.font_name.clone(),
-            hud_font_size: self.combat_cfg.font_size,
-            hud_outline: self.combat_cfg.outline_width,
+            hud_text: self.combat_cfg.text.clone(),
+            system_text: self.combat_cfg.system_text.clone(),
             in_col: self.combat_cfg.incoming_color.clone(),
             out_col: self.combat_cfg.outgoing_color.clone(),
             rep_col: self.combat_cfg.repair_color.clone(),

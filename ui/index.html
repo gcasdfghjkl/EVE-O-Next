@@ -936,6 +936,24 @@ input[type="range"]::-webkit-slider-thumb {
 }
 
 /* 9-Point Anchor Picker */
+.text-settings { container-type: inline-size; }
+.text-layer { border-top: 1px solid var(--border-subtle); padding-top: 12px; margin-top: 12px; }
+.text-layer h3 { margin: 0; font-size: 13px; }
+.text-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr)) 100px;
+  gap: 10px 14px;
+  margin-top: 10px;
+}
+.text-fields .field, .text-fields .input { min-width: 0; }
+.text-fields .row { flex-wrap: nowrap; gap: 6px; font-size: 12px; white-space: nowrap; }
+.text-fields .text-anchor { grid-column: 3; grid-row: 1 / 4; }
+.text-fields .mono { font-size: 11px; }
+.text-fields input[type="color"] { min-width: 0; }
+@container (max-width: 390px) {
+  .text-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .text-fields .text-anchor { grid-column: 1 / -1; grid-row: auto; }
+}
 .anchor-grid {
   display: grid;
   grid-template-columns: repeat(3, 26px);
@@ -1100,6 +1118,7 @@ input[type="range"]::-webkit-slider-thumb {
 }
 .preview-stage {
   position: relative;
+  grid-template-columns: minmax(0, 1fr);
   min-height: 320px;
   border-radius: var(--radius-md);
   border: 1px solid var(--border-subtle);
@@ -1110,7 +1129,7 @@ input[type="range"]::-webkit-slider-thumb {
     #04070d;
   display: grid;
   place-items: center;
-  padding: 24px;
+  padding: 24px 6px;
   overflow: hidden;
 }
 .preview-thumb-shell {
@@ -1166,14 +1185,12 @@ input[type="range"]::-webkit-slider-thumb {
 .preview-text-group {
   position: absolute;
   z-index: 4;
-  width: 100%;
-  display: flex;
-  flex-direction: column;
+  inset: 0;
   white-space: nowrap;
   pointer-events: none;
-  line-height: 1.2;
 }
 .preview-text-group > div {
+  position: absolute;
   paint-order: stroke fill;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1788,13 +1805,16 @@ table.data-table tr:hover td { background: var(--bg-hover); }
       optHoverZoom: '启用悬停放大',
       lblZoomFactor: '放大倍率',
       lblZoomAnchor: '放大锚点 (九宫格)',
-      secTitleStyle: '标题文字与描边',
+      textSettings: '缩略图文字',
+      layerTitle: '标题文字', layerSystem: '星系文字', layerCombat: '战斗文字',
+      textProfile: '当前配置', textGlobal: '全局',
+      textAnchor: '位置', textOffset: '偏移 X / Y (px)',
+      alignText: '对齐到标题', alignHint: '将标题的位置和 X / Y 偏移复制给星系与战斗文字，不改变样式。',
+      stackHint: '同一位置按标题、星系、战斗的顺序排列。',
+      combatColors: '承伤 / 输出 / 维修',
       lblFontName: '字体名称',
       lblFontSize: '字号 (pt)',
       fontHint: '从列表选择，或输入已安装的字体名称。',
-      hudText: '星系与战斗文字（全局）',
-      systemPos: '星系位置',
-      followHud: '跟随 HUD',
       hudDisabled: '请在「战斗增强」中开启日志跟踪以显示星系和战斗数据。',
       lblTitleBold: '粗体',
       lblTitleColor: '文字颜色',
@@ -1802,7 +1822,6 @@ table.data-table tr:hover td { background: var(--bg-hover); }
       lblOutlineWidth: '描边宽度',
       lblOffsetX: '水平偏移 X',
       lblOffsetY: '垂直偏移 Y',
-      lblTitlePos: '标题位置 (九宫格)',
       secHighlightSkip: '活跃高亮与跳过标记',
       optHighlightActive: '高亮当前活跃客户端',
       lblHighlightColor: '默认高亮色',
@@ -1914,14 +1933,10 @@ table.data-table tr:hover td { background: var(--bg-hover); }
       optShowIn: '显示承伤 DPS',
       optShowOut: '显示输出 DPS',
       optShowRep: '显示遥修/自修',
-      optShowSys: '显示当前星系',
       optShowEvents: '显示伤害事件流',
-      lblOverlayPos: 'HUD 位置 (九宫格)',
-      lblOverlayFont: 'HUD 字号',
       lblInColor: '承伤颜色',
       lblOutColor: '输出颜色',
       lblRepColor: '维修颜色',
-      lblSysColor: '星系颜色',
       combatFeedTitle: '实时战斗事件流',
       feedEmpty: '暂无战斗事件。点击上方「模拟战斗数据」可立即预览实时效果。',
       colTime: '时间',
@@ -2129,13 +2144,16 @@ table.data-table tr:hover td { background: var(--bg-hover); }
       optHoverZoom: 'Enable Hover Zoom',
       lblZoomFactor: 'Zoom Factor',
       lblZoomAnchor: 'Zoom Anchor (9-Point)',
-      secTitleStyle: 'Title Typography & Outline',
+      textSettings: 'Thumbnail Text',
+      layerTitle: 'Title', layerSystem: 'Solar System', layerCombat: 'Combat',
+      textProfile: 'Profile', textGlobal: 'Global',
+      textAnchor: 'Position', textOffset: 'Offset X / Y (px)',
+      alignText: 'Align to Title', alignHint: 'Copy the title anchor and offsets to system and combat text without changing styles.',
+      stackHint: 'Shared positions stack in order: title, system, combat.',
+      combatColors: 'In / Out / Repairs',
       lblFontName: 'Font Family',
       lblFontSize: 'Font Size (pt)',
       fontHint: 'Choose a preset or type an installed font name.',
-      hudText: 'Solar System & Combat Text (Global)',
-      systemPos: 'Solar System Position',
-      followHud: 'Follow HUD',
       hudDisabled: 'Enable log tracking in Combat Augments to show the solar system and combat data.',
       lblTitleBold: 'Bold',
       lblTitleColor: 'Text Color',
@@ -2143,7 +2161,6 @@ table.data-table tr:hover td { background: var(--bg-hover); }
       lblOutlineWidth: 'Outline Width',
       lblOffsetX: 'Offset X',
       lblOffsetY: 'Offset Y',
-      lblTitlePos: 'Title Anchor (9-Point)',
       secHighlightSkip: 'Active Highlight & Skip Indicator',
       optHighlightActive: 'Highlight Active Client',
       lblHighlightColor: 'Default Highlight Color',
@@ -2251,14 +2268,10 @@ table.data-table tr:hover td { background: var(--bg-hover); }
       optShowIn: 'Show Incoming DPS',
       optShowOut: 'Show Outgoing DPS',
       optShowRep: 'Show Repairs',
-      optShowSys: 'Show Solar System',
       optShowEvents: 'Show Damage Events',
-      lblOverlayPos: 'Overlay Position (9-Point)',
-      lblOverlayFont: 'Overlay Font Size',
       lblInColor: 'Incoming Color',
       lblOutColor: 'Outgoing Color',
       lblRepColor: 'Repair Color',
-      lblSysColor: 'System Color',
       combatFeedTitle: 'Live Combat Feed',
       feedEmpty: 'No combat events yet. Click "Simulate Combat" above to preview live telemetry.',
       colTime: 'Time',
@@ -2666,7 +2679,7 @@ table.data-table tr:hover td { background: var(--bg-hover); }
       snapshot: {
         runtime: {
           engine: 'rust',
-          version: '1.0.9',
+          version: '1.0.10',
           pid: 18420,
           workingSetMb: 16.8,
           robinDllPresent: true,
@@ -2698,16 +2711,16 @@ table.data-table tr:hover td { background: var(--bg-hover); }
             showOutgoing: true,
             showRepairs: true,
             showSolarSystem: true,
+            showCombatText: true,
             showDamageEvents: true,
             incomingColor: '#FF7A70',
             outgoingColor: '#63E6BE',
             repairColor: '#63B3FF',
             systemColor: '#C084FC',
             overlayPosition: 'bottom-left',
-            systemPosition: '',
-            fontName: 'Segoe UI',
-            outlineWidth: 1,
-            fontSize: 13,
+            systemPosition: 'bottom-left',
+            fontName: 'Segoe UI', fontSize: 13, bold: true, outlineColor: '#04060A', outlineWidth: 1, offsetX: 8, offsetY: 6,
+            systemText: { fontName: 'Segoe UI', fontSize: 13, bold: true, outlineColor: '#04060A', outlineWidth: 1, offsetX: 8, offsetY: 6 },
             simulating: false
           }
         },
@@ -3401,7 +3414,7 @@ table.data-table tr:hover td { background: var(--bg-hover); }
         `).join('')}
       </nav>
       <div class="rail-footer">
-        <span class="rail-footer-text mono" style="font-size:10.5px;color:var(--text-muted);padding-left:6px;" title="Author: black meow cat">v${esc(s?.runtime?.version || '1.0.9')} · black meow cat</span>
+        <span class="rail-footer-text mono" style="font-size:10.5px;color:var(--text-muted);padding-left:6px;" title="Author: black meow cat">v${esc(s?.runtime?.version || '1.0.10')} · black meow cat</span>
         <button class="btn xs icon-only" id="collapseRailBtn" type="button" title="${esc(STORE.railCollapsed ? t('expandRail') : t('collapseRail'))}">
           ${icon('panelLeft', 14)}
         </button>
@@ -3909,87 +3922,161 @@ table.data-table tr:hover td { background: var(--bg-hover); }
     });
   }
 
-  function renderHudText(c) {
-    const pos = c.overlayPosition || 'bottom-left';
+  // One set of controls for profile title keys, nested system style and flat combat keys.
+  const TEXT_LAYERS = {
+    title: { label: 'layerTitle', visible: 'showTitles', anchor: 'titlePosition', color: 'titleColor' },
+    system: { label: 'layerSystem', visible: 'showSolarSystem', anchor: 'systemPosition', color: 'systemColor' },
+    combat: { label: 'layerCombat', visible: 'showCombatText', anchor: 'overlayPosition' }
+  };
+
+  function textStyle(kind, pr, c) {
+    const layer = TEXT_LAYERS[kind];
+    const source = kind === 'title' ? pr : c;
+    const style = kind === 'system' ? c.systemText || {} : source;
+    const read = key => style[styleKey(kind, key)];
+    return {
+      visible: source[layer.visible] !== false,
+      anchor: normalizeAnchor(source[layer.anchor], kind === 'title' ? 'top-left' : 'bottom-left'),
+      fontName: read('fontName') || 'Segoe UI', fontSize: clamp(read('fontSize') ?? 13, 8, 42),
+      bold: read('bold') !== false,
+      color: source[layer.color] || (kind === 'title' ? '#E2F1FF' : '#C084FC'),
+      outlineColor: read('outlineColor') || (kind === 'title' ? '#05070B' : '#04060A'),
+      outlineWidth: clamp(Math.round(read('outlineWidth') ?? 1), 0, 6),
+      offsetX: clamp(read('offsetX') ?? 8, -40, 80), offsetY: clamp(read('offsetY') ?? 6, -40, 80)
+    };
+  }
+
+  function styleKey(kind, key) {
+    return kind === 'title' ? 'title' + key[0].toUpperCase() + key.slice(1) : key;
+  }
+
+  function renderTextLayer(kind, pr, c) {
+    const layer = TEXT_LAYERS[kind];
+    const style = textStyle(kind, pr, c);
+    const number = (key, label, min, max) => `<input class="input sm mono" type="number" aria-label="${esc(t(label))}" min="${min}" max="${max}" data-style="${key}" value="${style[key]}" />`;
+    const color = (key, value, label, hex = true) => `<input type="color" title="${esc(t(label))}" aria-label="${esc(t(label))}" data-key="${key}" value="${esc(value)}" />${hex ? `<span class="mono">${esc(value)}</span>` : ''}`;
+    const colors = kind === 'combat'
+      ? color('incomingColor', c.incomingColor || '#FF7A70', 'lblInColor', false)
+        + color('outgoingColor', c.outgoingColor || '#63E6BE', 'lblOutColor', false)
+        + color('repairColor', c.repairColor || '#63B3FF', 'lblRepColor', false)
+      : color(layer.color, style.color, 'lblTitleColor');
     return `
-      <datalist id="fontOptions">${COMMON_FONTS.map(f => `<option value="${esc(f)}">`).join('')}</datalist>
-      <div class="row-between" style="align-items:flex-start;gap:14px;" data-hud-text>
-        <div class="stack-10" style="flex:1;min-width:175px;">
+      <section class="text-layer" data-text-layer="${kind}">
+        <div class="row-between">
+          <div class="row"><h3>${esc(t(layer.label))}</h3><span class="badge">${esc(t(kind === 'title' ? 'textProfile' : 'textGlobal'))}</span></div>
+          <label class="switch">
+            <input type="checkbox" aria-label="${esc(t(layer.label))}" data-key="${layer.visible}" ${style.visible ? 'checked' : ''} />
+            <span class="switch-track"></span>
+          </label>
+        </div>
+        <div class="text-fields">
           <label class="field">
             <span class="field-label">${esc(t('lblFontName'))}</span>
-            <input class="input sm" list="fontOptions" data-hud-field="fontName" maxlength="31" value="${esc(c.fontName || 'Segoe UI')}" />
-            <span class="field-hint">${esc(t('fontHint'))}</span>
+            <input class="input sm" list="fontOptions" maxlength="31" data-style="fontName" value="${esc(style.fontName)}" />
           </label>
-          <div class="grid-2" style="gap:8px;">
-            <label class="field">
-              <span class="field-label">${esc(t('lblOverlayFont'))}</span>
-              <input class="input sm mono" type="number" min="9" max="28" data-hud-field="fontSize" value="${c.fontSize ?? 13}" />
-            </label>
-            <label class="field">
-              <span class="field-label">${esc(t('lblOutlineWidth'))} (px)</span>
-              <input class="input sm mono" type="number" min="0" max="3" data-hud-field="outlineWidth" value="${c.outlineWidth ?? 1}" />
-            </label>
+          <div class="field">
+            <span class="field-label">${esc(t('lblFontSize'))}</span>
+            <div class="row">
+              ${number('fontSize', 'lblFontSize', 8, 42)}
+              <label class="row"><input type="checkbox" data-style="bold" ${style.bold ? 'checked' : ''} />${esc(t('lblTitleBold'))}</label>
+            </div>
+          </div>
+          <div class="field">
+            <span class="field-label">${esc(t(kind === 'combat' ? 'combatColors' : 'lblTitleColor'))}</span>
+            <div class="row">${colors}</div>
+          </div>
+          <div class="field">
+            <span class="field-label">${esc(t('lblOutlineColor'))}</span>
+            <div class="row"><input type="color" aria-label="${esc(t('lblOutlineColor'))}" data-style="outlineColor" value="${esc(style.outlineColor)}" /><span class="mono">${esc(style.outlineColor)}</span></div>
+          </div>
+          <label class="field">
+            <span class="field-label">${esc(t('lblOutlineWidth'))} (px)</span>
+            ${number('outlineWidth', 'lblOutlineWidth', 0, 6)}
+          </label>
+          <div class="field">
+            <span class="field-label">${esc(t('textOffset'))}</span>
+            <div class="row">${number('offsetX', 'lblOffsetX', -40, 80)}${number('offsetY', 'lblOffsetY', -40, 80)}</div>
+          </div>
+          <div class="field text-anchor">
+            <span class="field-label">${esc(t('textAnchor'))}</span>
+            ${renderAnchorGrid(layer.anchor, style.anchor)}
           </div>
         </div>
-        <div class="field">
-          <span class="field-label">${esc(t('lblOverlayPos'))}</span>
-          ${renderAnchorGrid('overlayPosition', pos)}
+      </section>`;
+  }
+
+  function renderTextSettings(includeTitle) {
+    const { profile, global: { combat } } = STORE.state;
+    const kinds = includeTitle ? ['title', 'system', 'combat'] : ['system', 'combat'];
+    return `
+      <div class="text-settings">
+        <div class="row-between">
+          <h2 class="card-title">${icon('edit', 15)} ${esc(t('textSettings'))}</h2>
+          ${includeTitle ? `<button type="button" class="btn xs" data-align-text title="${esc(t('alignHint'))}">${esc(t('alignText'))}</button>` : ''}
         </div>
-        <div class="field">
-          <span class="field-label">${esc(t('systemPos'))}</span>
-          ${renderAnchorGrid('systemPosition', c.systemPosition || pos)}
-          <label class="row" style="gap:5px;font-size:12px;cursor:pointer;">
-            <input type="checkbox" data-follow-hud ${c.systemPosition ? '' : 'checked'} />${esc(t('followHud'))}
-          </label>
-        </div>
+        <div class="field-hint" style="margin-top:8px;">${esc(t('fontHint'))} ${esc(t('stackHint'))}</div>
+        ${includeTitle && !combat.enabled && !combat.simulating ? `<p class="field-hint">${esc(t('hudDisabled'))}</p>` : ''}
+        <datalist id="fontOptions">${COMMON_FONTS.map(f => `<option value="${esc(f)}">`).join('')}</datalist>
+        ${kinds.map(kind => renderTextLayer(kind, profile, combat)).join('')}
       </div>`;
   }
 
   function patchCombat(sub) {
-    Object.assign(STORE.state.global.combat, sub);
+    deepMerge(STORE.state.global.combat, sub);
     sendCmd('updateGlobal', { patch: { combat: sub } });
   }
 
-  function bindHudText(root) {
-    const panel = root.querySelector('[data-hud-text]');
-    const follow = panel.querySelector('[data-follow-hud]');
-    const system = panel.querySelector('[data-anchor-group="systemPosition"]');
-    const change = patch => {
-      patchCombat(patch);
-      const c = STORE.state.global.combat;
-      follow.checked = !c.systemPosition;
-      markAnchor(system, c.systemPosition || c.overlayPosition || 'bottom-left');
-      updatePreviewCanvas();
+  function bindTextSettings(root) {
+    const align = root.querySelector('[data-align-text]');
+    if (align) align.onclick = () => {
+      const { anchor, offsetX, offsetY } = textStyle('title', STORE.state.profile, STORE.state.global.combat);
+      patchCombat({ systemPosition: anchor, overlayPosition: anchor, systemText: { offsetX, offsetY }, offsetX, offsetY });
+      renderWorkspacePreserveScroll();
     };
-    follow.onchange = () => change({ systemPosition: follow.checked ? '' : STORE.state.global.combat.overlayPosition || 'bottom-left' });
-    panel.querySelectorAll('[data-anchor-group]').forEach(group => {
+    root.querySelectorAll('[data-text-layer]').forEach(panel => {
+      const kind = panel.dataset.textLayer;
+      const apply = (patch, commit) => {
+        if (kind === 'title') {
+          deepMerge(STORE.state.profile, patch);
+          if (commit) sendCmd('updateProfile', { patch });
+        } else if (commit) {
+          patchCombat(patch);
+        } else {
+          deepMerge(STORE.state.global.combat, patch);
+        }
+        updatePreviewCanvas();
+      };
+      const group = panel.querySelector('[data-anchor-group]');
       group.querySelectorAll('[data-anchor]').forEach(btn => {
         btn.onclick = () => {
           markAnchor(group, btn.dataset.anchor);
-          change({ [group.dataset.anchorGroup]: btn.dataset.anchor });
+          apply({ [group.dataset.anchorGroup]: btn.dataset.anchor }, true);
         };
       });
-    });
-    panel.querySelectorAll('[data-hud-field]').forEach(inp => {
-      const key = inp.dataset.hudField;
-      const value = () => inp.type === 'number'
-        ? clamp(Math.round(Number(inp.value)), Number(inp.min), Number(inp.max))
-        : inp.value.trim() || 'Segoe UI';
-      inp.oninput = () => {
-        STORE.state.global.combat[key] = value();
-        updatePreviewCanvas();
-      };
-      inp.onchange = () => {
-        const next = value();
-        inp.value = next;
-        change({ [key]: next });
-      };
+      panel.querySelectorAll('input').forEach(inp => {
+        const edit = commit => {
+          let value = inp.value;
+          if (inp.type === 'checkbox') value = inp.checked;
+          else if (inp.type === 'number') {
+            if (!commit && !value) return;
+            value = clamp(Math.round(Number(value)), Number(inp.min), Number(inp.max));
+          } else if (inp.type === 'color') {
+            value = value.toUpperCase();
+            if (inp.nextElementSibling?.matches('span')) inp.nextElementSibling.textContent = value;
+          } else value = value.trim() || 'Segoe UI';
+          if (commit && inp.type !== 'checkbox') inp.value = value;
+          const style = inp.dataset.style;
+          const patch = { [inp.dataset.key || styleKey(kind, style)]: value };
+          apply(style && kind === 'system' ? { systemText: patch } : patch, commit);
+        };
+        if (inp.type !== 'checkbox') inp.oninput = () => edit(false);
+        inp.onchange = () => edit(true);
+      });
     });
   }
 
   function renderPreviews(root) {
     const pr = STORE.state.profile || {};
-    const combat = STORE.state.global.combat || {};
     const st = STORE.previewStage;
 
     root.innerHTML = `
@@ -4076,64 +4163,7 @@ table.data-table tr:hover td { background: var(--bg-hover); }
             </div>
           </div>
 
-          <!-- Title Styling -->
-          <div class="card">
-            <div class="card-header">
-              <h2 class="card-title">${icon('edit', 15)} ${esc(t('secTitleStyle'))}</h2>
-              <label class="switch">
-                <input type="checkbox" data-pr-bool="showTitles" ${pr.showTitles ? 'checked' : ''} />
-                <span class="switch-track"></span>
-              </label>
-            </div>
-            <div class="row-between" style="align-items:flex-start;gap:14px;">
-              <div class="grid-2" style="flex:1;gap:10px;">
-                <div class="field">
-                  <label class="field-label">${esc(t('lblFontName'))}</label>
-                  <input class="input sm" list="fontOptions" maxlength="31" data-pr-str="titleFontName" value="${esc(pr.titleFontName || 'Segoe UI')}" />
-                  <span class="field-hint">${esc(t('fontHint'))}</span>
-                </div>
-                <div class="field">
-                  <label class="field-label">${esc(t('lblFontSize'))}</label>
-                  <div class="row" style="gap:8px;flex-wrap:nowrap;">
-                    <input class="input sm mono" type="number" min="8" max="42" data-pr-num="titleFontSize" value="${pr.titleFontSize ?? 13}" />
-                    <label class="row" style="gap:5px;white-space:nowrap;cursor:pointer;">
-                      <input type="checkbox" data-pr-bool="titleBold" ${pr.titleBold ? 'checked' : ''} />
-                      <span>${esc(t('lblTitleBold'))}</span>
-                    </label>
-                  </div>
-                </div>
-                <div class="field">
-                  <label class="field-label">${esc(t('lblTitleColor'))}</label>
-                  <div class="row"><input type="color" data-pr-color="titleColor" value="${esc(pr.titleColor || '#E2F1FF')}" /><span class="mono" style="font-size:11px;">${esc(pr.titleColor || '#E2F1FF')}</span></div>
-                </div>
-                <div class="field">
-                  <label class="field-label">${esc(t('lblOutlineColor'))}</label>
-                  <div class="row"><input type="color" data-pr-color="titleOutlineColor" value="${esc(pr.titleOutlineColor || '#05070B')}" /><span class="mono" style="font-size:11px;">${esc(pr.titleOutlineColor || '#05070B')}</span></div>
-                </div>
-                <div class="field">
-                  <label class="field-label">${esc(t('lblOutlineWidth'))} <span class="mono" id="valOutlineW">${pr.titleOutlineWidth ?? 1}px</span></label>
-                  <input type="range" min="0" max="6" step="1" data-pr-range="titleOutlineWidth" value="${pr.titleOutlineWidth ?? 1}" />
-                </div>
-                <div class="field">
-                  <label class="field-label">${esc(t('lblOffsetX'))} / Y</label>
-                  <div class="row" style="gap:5px;flex-wrap:nowrap;">
-                    <input class="input sm mono" type="number" min="-40" max="80" data-pr-num="titleOffsetX" value="${pr.titleOffsetX ?? 8}" />
-                    <input class="input sm mono" type="number" min="-40" max="80" data-pr-num="titleOffsetY" value="${pr.titleOffsetY ?? 6}" />
-                  </div>
-                </div>
-              </div>
-              <div class="field">
-                <label class="field-label">${esc(t('lblTitlePos'))}</label>
-                ${renderAnchorGrid('titlePosition', pr.titlePosition || 'top-left')}
-              </div>
-            </div>
-          </div>
-
-          <div class="card">
-            <div class="card-header"><h2 class="card-title">${icon('combat', 15)} ${esc(t('hudText'))}</h2></div>
-            ${renderHudText(combat)}
-            ${!combat.enabled && !combat.simulating ? `<p class="field-hint">${esc(t('hudDisabled'))}</p>` : ''}
-          </div>
+          <div class="card">${renderTextSettings(true)}</div>
 
           <!-- Highlight & Skip -->
           <div class="card">
@@ -4245,7 +4275,6 @@ table.data-table tr:hover td { background: var(--bg-hover); }
         STORE.state.profile[key] = val;
         if (key === 'opacity') document.getElementById('valOpacity').textContent = `${Math.round(val * 100)}%`;
         if (key === 'hoverZoomFactor') document.getElementById('valZoom').textContent = `${val.toFixed(2)}×`;
-        if (key === 'titleOutlineWidth') document.getElementById('valOutlineW').textContent = `${val}px`;
         updatePreviewCanvas();
       };
       inp.onchange = () => commitPatch({ [inp.dataset.prRange]: Number(inp.value) });
@@ -4255,7 +4284,6 @@ table.data-table tr:hover td { background: var(--bg-hover); }
     });
     root.querySelectorAll('[data-pr-str]').forEach(inp => {
       inp.onchange = () => {
-        if (inp.dataset.prStr === 'titleFontName') inp.value = inp.value.trim() || 'Segoe UI';
         commitPatch({ [inp.dataset.prStr]: inp.value });
       };
       if (inp.tagName === 'INPUT') {
@@ -4271,8 +4299,8 @@ table.data-table tr:hover td { background: var(--bg-hover); }
       };
       inp.onchange = () => commitPatch({ [inp.dataset.prColor]: inp.value.toUpperCase() });
     });
-    bindHudText(root);
-    root.querySelectorAll('[data-anchor-group="titlePosition"], [data-anchor-group="hoverZoomAnchor"]').forEach(grp => {
+    bindTextSettings(root);
+    root.querySelectorAll('[data-anchor-group="hoverZoomAnchor"]').forEach(grp => {
       const key = grp.dataset.anchorGroup;
       grp.querySelectorAll('[data-anchor]').forEach(btn => {
         btn.onclick = () => {
@@ -4309,50 +4337,69 @@ table.data-table tr:hover td { background: var(--bg-hover); }
     const layer = document.getElementById('previewText');
     layer.replaceChildren();
     const groups = new Map();
-    function add(anchor, text, color, title = false) {
-      const pos = normalizeAnchor(anchor);
-      if (!groups.has(pos)) {
-        const group = document.createElement('div');
-        const y = (title ? clamp(pr.titleOffsetY ?? 6, 0, 80) : 6) * scale;
-        group.className = 'preview-text-group';
-        group.style.textAlign = pos.endsWith('left') ? 'left' : pos.endsWith('right') ? 'right' : 'center';
-        groups.set(pos, { group, y, available: height });
-        layer.append(group);
-      }
+    const available = Math.round(height / scale);
+    function add(kind, style, text, color) {
+      if (!style.visible) return;
+      const pos = style.anchor;
+      if (!groups.has(pos)) groups.set(pos, { lines: [], height: 0 });
       const block = groups.get(pos);
-      const size = Math.round(title ? clamp(pr.titleFontSize ?? 13, 8, 42) * 4 / 3 : clamp(c.fontSize ?? 13, 9, 28) * 1.25);
-      const lineHeight = Math.ceil(size * 1.2) * scale;
-      if (block.group.childElementCount && lineHeight > block.available) return;
-      const font = (title ? pr.titleFontName : c.fontName) || 'Segoe UI';
-      const outline = (title ? clamp(pr.titleOutlineWidth ?? 1, 0, 6) : clamp(c.outlineWidth ?? 1, 0, 3)) * scale;
-      const gap = Math.max(0, outline - scale) * 2;
-      const x = pos.endsWith('center') ? outline : (title ? clamp(pr.titleOffsetX ?? 8, 0, 80) : 8) * scale;
-      block.available -= lineHeight + gap;
-      const inset = pos.startsWith('top') || pos.startsWith('bottom') ? block.y : block.available / 2;
-      block.group.style[pos.startsWith('bottom') ? 'bottom' : 'top'] = `${clamp(inset, 0, Math.max(0, block.available))}px`;
-      const row = document.createElement('div');
-      row.textContent = text;
-      row.style.fontFamily = `"${CSS.escape(font)}", "Segoe UI", "Microsoft YaHei UI", sans-serif`;
-      row.style.fontSize = `${size * scale}px`;
-      row.style.fontWeight = title && !pr.titleBold ? '400' : '700';
-      row.style.lineHeight = `${lineHeight}px`;
-      row.style.color = color;
-      row.style.webkitTextStroke = `${2 * outline}px ${title ? pr.titleOutlineColor || '#05070B' : '#04060A'}`;
-      row.style.padding = `${outline}px`;
-      row.style.margin = `${-outline}px ${x - outline}px ${gap - outline}px`;
-      block.group.append(row);
+      const prev = block.lines.at(-1);
+      const size = Math.round(style.fontSize * 4 / 3);
+      const lineHeight = Math.ceil(size * 1.2);
+      const gap = prev ? Math.max(0, prev.style.outlineWidth + style.outlineWidth - 2) : 0;
+      if (prev && block.height + gap + lineHeight > available) return;
+      block.lines.push({ kind, style, text, color, size, lineHeight, dy: block.height + gap });
+      block.height += gap + lineHeight;
     }
-    if (pr.showTitles) {
-      const flash = STORE.previewStage.flash && c.flashTarget !== 'thumbnail';
-      add(pr.titlePosition, 'EVE - black meow cat', flash ? c.flashColor || '#FF5B5B' : pr.titleColor || '#E2F1FF', true);
+    const title = textStyle('title', pr, c);
+    const flash = STORE.previewStage.flash && c.flashTarget !== 'thumbnail';
+    add('title', title, 'EVE - black meow cat', flash ? c.flashColor || '#FF5B5B' : title.color);
+    if (c.enabled || c.simulating) {
+      const system = textStyle('system', pr, c);
+      const combat = textStyle('combat', pr, c);
+      add('system', system, 'Jita', system.color);
+      if (c.showIncoming) add('combat', combat, 'IN 148/s', c.incomingColor || '#FF7A70');
+      if (c.showOutgoing) add('combat', combat, 'OUT 942/s', c.outgoingColor || '#63E6BE');
+      if (c.showRepairs) add('combat', combat, 'REP +64/s', c.repairColor || '#63B3FF');
+      if (c.showDamageEvents) add('combat', combat, '-412 Sansha', c.incomingColor || '#FF7A70');
     }
-    if (!c.enabled && !c.simulating) return;
-    const pos = c.overlayPosition || 'bottom-left';
-    if (c.showSolarSystem) add(c.systemPosition || pos, 'Jita', c.systemColor || '#C084FC');
-    if (c.showIncoming) add(pos, 'IN 148/s', c.incomingColor || '#FF7A70');
-    if (c.showOutgoing) add(pos, 'OUT 942/s', c.outgoingColor || '#63E6BE');
-    if (c.showRepairs) add(pos, 'REP +64/s', c.repairColor || '#63B3FF');
-    if (c.showDamageEvents) add(pos, '-412 Sansha', c.incomingColor || '#FF7A70');
+    // Mirror the native layout: reserve the full stack, then resolve offsets from the anchored edge.
+    for (const [pos, block] of groups) {
+      const group = document.createElement('div');
+      group.className = 'preview-text-group';
+      group.style.textAlign = pos.endsWith('left') ? 'left' : pos.endsWith('right') ? 'right' : 'center';
+      const bottom = pos.startsWith('bottom');
+      const space = available - block.height;
+      let limit = bottom ? Infinity : -Infinity;
+      for (const line of bottom ? block.lines.slice().reverse() : block.lines) {
+        const { offsetY } = line.style;
+        let y = bottom ? space - offsetY : pos.startsWith('top') ? offsetY : Math.trunc(space / 2) + offsetY - 6;
+        if (offsetY >= 0) y = clamp(y, 0, Math.max(0, space));
+        limit = bottom ? Math.min(limit, y) : Math.max(limit, y);
+        line.y = limit + line.dy;
+      }
+      for (const { kind, style, text, color, size, lineHeight, y } of block.lines) {
+        const row = document.createElement('div');
+        row.dataset.previewLayer = kind;
+        row.textContent = text;
+        const outline = style.outlineWidth * scale;
+        const centered = pos.endsWith('center');
+        const inset = centered ? outline : Math.max(outline, style.offsetX * scale);
+        const shift = centered ? (style.offsetX - 8) * scale : (style.offsetX * scale - inset) * (pos.endsWith('right') ? -1 : 1);
+        row.style.top = `${y * scale - outline}px`;
+        row.style.left = `${inset - outline + shift}px`;
+        row.style.right = `${inset - outline - shift}px`;
+        row.style.fontFamily = `"${CSS.escape(style.fontName)}", "Segoe UI", "Microsoft YaHei UI", sans-serif`;
+        row.style.fontSize = `${size * scale}px`;
+        row.style.fontWeight = style.bold ? '700' : '400';
+        row.style.lineHeight = `${lineHeight * scale}px`;
+        row.style.color = color;
+        row.style.webkitTextStroke = `${2 * outline}px ${style.outlineColor}`;
+        row.style.padding = `${outline}px`;
+        group.append(row);
+      }
+      layer.append(group);
+    }
   }
 
   function updatePreviewCanvas() {
@@ -4370,7 +4417,8 @@ table.data-table tr:hover td { background: var(--bg-hover); }
     const rawH = clamp(Number(pr.thumbnailHeight || 144), 60, 1080);
     if (dimBadge) dimBadge.textContent = `${rawW}×${rawH}`;
 
-    const scale = Math.min(310 / rawW, 210 / rawH, 1.35);
+    const maxWidth = Math.min(310, Math.max(1, shell.parentElement.clientWidth - 16));
+    const scale = Math.min(maxWidth / rawW, 210 / rawH, 1.35);
     const dispW = Math.round(rawW * scale);
     const dispH = Math.round(rawH * scale);
 
@@ -4384,7 +4432,9 @@ table.data-table tr:hover td { background: var(--bg-hover); }
     const showBorder = STORE.previewStage.active && !!pr.highlightActive;
     const thick = clamp(Number(pr.highlightThickness || 3), 1, 12);
     const hlColor = pr.highlightColor || '#38BDF8';
-    vp.style.border = showBorder ? `${thick}px solid ${hlColor}` : '1px solid rgba(255,255,255,0.16)';
+    // Keep the full viewport available to the text, as on the native overlay.
+    vp.style.outline = showBorder ? `${thick}px solid ${hlColor}` : '1px solid rgba(255,255,255,0.16)';
+    vp.style.outlineOffset = showBorder ? `-${thick}px` : '-1px';
     vp.style.boxShadow = showBorder ? `0 0 18px ${hlColor}55` : '0 8px 24px rgba(0,0,0,0.5)';
 
     // Hover zoom preview
@@ -5489,22 +5539,15 @@ table.data-table tr:hover td { background: var(--bg-hover); }
         </div>
         <div class="row-between" style="align-items:flex-start;gap:16px;">
           <div style="flex:1;min-width:260px;" class="stack-10">
-            <div class="grid-3" style="gap:8px;">
+            <div class="grid-4" style="gap:8px;">
               ${renderCbSwitch('showIncoming', t('optShowIn'), c.showIncoming)}
               ${renderCbSwitch('showOutgoing', t('optShowOut'), c.showOutgoing)}
               ${renderCbSwitch('showRepairs', t('optShowRep'), c.showRepairs)}
-              ${renderCbSwitch('showSolarSystem', t('optShowSys'), c.showSolarSystem)}
               ${renderCbSwitch('showDamageEvents', t('optShowEvents'), c.showDamageEvents)}
-            </div>
-            <div class="grid-4" style="gap:8px;">
-              <div class="field"><label class="field-label">${esc(t('lblInColor'))}</label><input type="color" data-cb-color="incomingColor" value="${esc(c.incomingColor || '#FF7A70')}" /></div>
-              <div class="field"><label class="field-label">${esc(t('lblOutColor'))}</label><input type="color" data-cb-color="outgoingColor" value="${esc(c.outgoingColor || '#63E6BE')}" /></div>
-              <div class="field"><label class="field-label">${esc(t('lblRepColor'))}</label><input type="color" data-cb-color="repairColor" value="${esc(c.repairColor || '#63B3FF')}" /></div>
-              <div class="field"><label class="field-label">${esc(t('lblSysColor'))}</label><input type="color" data-cb-color="systemColor" value="${esc(c.systemColor || '#C084FC')}" /></div>
             </div>
           </div>
         </div>
-        <div style="margin-top:14px;">${renderHudText(c)}</div>
+        <div style="margin-top:14px;">${renderTextSettings(false)}</div>
       </div>
 
       <!-- LIVE COMBAT FEED TABLE -->
@@ -5531,7 +5574,7 @@ table.data-table tr:hover td { background: var(--bg-hover); }
 
     patchCombatFeedOnly();
 
-    bindHudText(root);
+    bindTextSettings(root);
 
     document.getElementById('btnCombatSim').onclick = () => sendCmd('combatSimulate', { enabled: !STORE.state.global?.combat?.simulating });
     document.getElementById('btnCombatReset').onclick = () => sendCmd('combatReset', {});
@@ -5831,7 +5874,7 @@ table.data-table tr:hover td { background: var(--bg-hover); }
           </div>
           <div class="inset-box" style="padding:10px 12px;">
             <div style="font-size:11px;color:var(--text-muted);">${esc(t('aboutVersionLabel'))}</div>
-            <div class="mono" style="font-weight:700;font-size:13.5px;margin-top:3px;">v${esc(s?.runtime?.version || '1.0.9')}</div>
+            <div class="mono" style="font-weight:700;font-size:13.5px;margin-top:3px;">v${esc(s?.runtime?.version || '1.0.10')}</div>
           </div>
           <div class="inset-box" style="padding:10px 12px;">
             <div style="font-size:11px;color:var(--text-muted);">${esc(t('aboutLicenseLabel'))}</div>
@@ -6208,6 +6251,7 @@ table.data-table tr:hover td { background: var(--bg-hover); }
 
   // Redraw monitor canvas cleanly on resize when Regions tab is active
   window.addEventListener('resize', () => {
+    if (STORE.workspace === 'previews') updatePreviewCanvas();
     if (STORE.workspace === 'regions' && STORE.state) {
       drawMonitorCanvas((nextRegions) => {
         const pr = STORE.state.profile;
