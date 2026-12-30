@@ -1,7 +1,7 @@
 # EVE-O Next — Architecture & IPC Contract
 
 - **Author**: `black meow cat`
-- **Version**: `1.0.11`
+- **Version**: `1.0.12`
 - **License**: `WTFPL`
 
 This contract defines the JSON RPC bridge, configuration schema, and companion NamedPipe protocol shared across:
@@ -23,7 +23,7 @@ This contract defines the JSON RPC bridge, configuration schema, and companion N
 {
   "runtime": {
     "engine": "rust",
-    "version": "1.0.11",
+    "version": "1.0.12",
     "pid": 12345,
     "workingSetMb": 18.4,
     "robinDllPresent": true,
@@ -213,6 +213,7 @@ This contract defines the JSON RPC bridge, configuration schema, and companion N
 ## 3. Commands (UI → Backend)
 
 - `getState` → returns `FullAppSnapshot`
+- `listFonts` → returns `string[]` of installed horizontal GDI font names, deduplicated and filtered for text use. Requested on opening the font picker, never included in snapshots. An empty list selects the UI preset fallback.
 - `updateGlobal` `{ patch }` → merges global settings (language, theme, combat, menuTheme, menuOrder) & saves immediately
   - `combat.showSolarSystem` and `combat.showCombatText` independently hide/show overlays without changing log tracking, alerts or individual combat channels. The system name is shown as logged, without a prefix.
   - `combat.systemPosition` and `combat.overlayPosition` are independent nine-point anchors. Loading a pre-1.0.10 file copies the combat anchor for missing/empty system positions and initializes missing `systemText` from the old shared style only once.

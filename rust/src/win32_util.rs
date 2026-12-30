@@ -22,6 +22,50 @@ pub fn from_wide(buf: &[u16]) -> String {
     String::from_utf16_lossy(&buf[..len])
 }
 
+/// Enumerate on demand using the same GDI family names that CreateFontW accepts.
+/// Each script can report the same face; omit vertical, symbol and bitmap variants.
+pub fn installed_fonts() -> Vec<String> {
+    use windows_sys::Win32::Graphics::Gdi::*;
+    unsafe extern "system" fn collect(font: *const LOGFONTW, _: *const TEXTMETRICW,
+                                     kind: u32, data: isize) -> i32 {
+        let font = &*font;
+        // OpenType/CFF (e.g. MiSans) can lack TRUETYPE_FONTTYPE. Reject bitmap
+        // faces and legacy Windows plotter fonts rather than requiring TrueType.
+        if kind & RASTER_FONTTYPE == 0 && font.lfCharSet != SYMBOL_CHARSET {
+            let name = from_wide(&font.lfFaceName);
+            let name = name.trim();
+            if !name.is_empty() && !name.starts_with('@') && name.encode_utf16().count() < 32
+                && !matches!(name, "Modern" | "Roman" | "Script" | "Segoe Fluent Icons"
+                    | "Segoe MDL2 Assets" | "Segoe UI Emoji" | "Segoe UI Symbol") {
+                (*(data as *mut Vec<String>)).push(name.to_owned());
+            }
+        }
+        1
+    }
+    let mut names: Vec<String> = Vec::new();
+    unsafe {
+        let dc = CreateCompatibleDC(0);
+        if dc == 0 { return names; }
+        let mut query: LOGFONTW = std::mem::zeroed();
+        query.lfCharSet = DEFAULT_CHARSET;
+        // EnumFontFamiliesExW calls collect synchronously and never retains data.
+        EnumFontFamiliesExW(dc, &query, Some(collect), &mut names as *mut _ as isize, 0);
+        DeleteDC(dc);
+    }
+    names.sort_by_cached_key(|name| name.to_lowercase());
+    names.dedup_by(|a, b| a.to_lowercase() == b.to_lowercase());
+    names
+}
+
+#[test]
+fn installed_fonts_are_unique_horizontal_gdi_faces() {
+    let fonts = installed_fonts();
+    assert!(fonts.iter().any(|s| s == "Segoe UI"));
+    assert!(fonts.iter().all(|s| !s.starts_with('@') && (1..32).contains(&s.encode_utf16().count())));
+    assert!(fonts.windows(2).all(|pair| pair[0].to_lowercase() < pair[1].to_lowercase()));
+    assert!(!fonts.iter().any(|s| s == "Segoe MDL2 Assets"));
+}
+
 /// Decode a raw PWSTR pointer into a `String` safely.
 pub unsafe fn from_pwstr(ptr: *const u16) -> String {
     if ptr.is_null() {

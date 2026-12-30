@@ -835,7 +835,7 @@ fn handle_ui_message(raw: &str) {
                     unsafe { PostQuitMessage(0); }
                     return;
                 }
-                if cmd != "getState" && ctx.ui.is_open() {
+                if !matches!(cmd, "getState" | "listFonts") && ctx.ui.is_open() {
                     let snap = ctx.manager.build_snapshot();
                     ctx.ui.push_state(&snap);
                     ctx.manager.state_dirty = false;

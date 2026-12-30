@@ -1222,6 +1222,7 @@ impl AppManager {
     pub fn handle_command(&mut self, cmd: &str, payload: &Value) -> Result<Value, String> {
         match cmd {
             "getState" => Ok(serde_json::to_value(self.build_snapshot()).map_err(|e| e.to_string())?),
+            "listFonts" => Ok(json!(crate::win32_util::installed_fonts())),
             "updateGlobal" => {
                 let patch = payload.get("patch").unwrap_or(payload);
                 self.config.patch_global(patch)?;

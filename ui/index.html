@@ -950,6 +950,14 @@ input[type="range"]::-webkit-slider-thumb {
 .text-fields .text-anchor { grid-column: 3; grid-row: 1 / 4; }
 .text-fields .mono { font-size: 11px; }
 .text-fields input[type="color"] { min-width: 0; }
+.font-picker { position: relative; }
+.font-picker .input.sm { padding-right: 32px; }
+.font-picker button {
+  position: absolute; top: 1px; right: 1px; width: 30px; height: 26px;
+  display: grid; place-items: center; border: 0; border-radius: 5px;
+  background: transparent; color: var(--accent); cursor: pointer;
+}
+.font-picker button:hover { background: var(--bg-active); }
 @container (max-width: 390px) {
   .text-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
   .text-fields .text-anchor { grid-column: 1 / -1; grid-row: auto; }
@@ -1518,6 +1526,18 @@ table.data-table tr:hover td { background: var(--bg-hover); }
 }
 
 .dialog-body { padding: 18px 20px; }
+.font-dialog { margin: auto; padding: 0; color: var(--text-primary); width: min(620px, 92vw); }
+.font-dialog::backdrop { background: rgba(2, 6, 14, .64); backdrop-filter: blur(3px); }
+.font-dialog .row-between { padding: 15px 18px 0; }
+.font-dialog h3 { margin: 0; font-size: 15px; }
+.font-dialog .palette-input-wrap { color: var(--text-muted); padding: 14px 18px; }
+.font-dialog .palette-list { height: min(450px, 55vh); max-height: none; }
+.font-dialog .palette-item { display: grid; grid-template-columns: minmax(0, 1fr) 48% 16px; height: 44px; }
+.font-dialog .palette-item[aria-selected=true] { color: var(--accent); }
+.font-dialog .palette-item.selected { box-shadow: inset 2px 0 var(--accent); }
+.font-dialog .palette-item span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.font-sample { font-size: 17px; color: var(--text-primary); }
+.font-dialog footer { padding: 10px 18px; border-top: 1px solid var(--border-subtle); color: var(--text-muted); font-size: 12px; }
 .dialog-title { margin: 0 0 6px; font-size: 16px; font-weight: 700; }
 .dialog-text { margin: 0 0 14px; color: var(--text-secondary); font-size: 13px; }
 .dialog-footer {
@@ -1831,7 +1851,10 @@ table.data-table tr:hover td { background: var(--bg-hover); }
       combatColors: '承伤 / 输出 / 维修',
       lblFontName: '字体名称',
       lblFontSize: '字号 (pt)',
-      fontHint: '从列表选择，或输入已安装的字体名称。',
+      fontHint: '点击下拉箭头搜索本机字体，也可手动输入名称。',
+      fontBrowse: '选择字体', fontSearch: '搜索字体，例如：雅黑、MiSans、Segoe…',
+      fontCount: '本机字体 · {n}', fontPresets: '预设字体', fontEmpty: '没有匹配的字体，请尝试其他名称。',
+      fontKeys: '↑ ↓ 浏览　Enter 选用　Esc 取消', fontLoading: '正在读取本机字体…',
       hudDisabled: '请在「战斗增强」中开启日志跟踪以显示星系和战斗数据。',
       lblTitleBold: '粗体',
       lblTitleColor: '文字颜色',
@@ -2172,7 +2195,10 @@ table.data-table tr:hover td { background: var(--bg-hover); }
       combatColors: 'In / Out / Repairs',
       lblFontName: 'Font Family',
       lblFontSize: 'Font Size (pt)',
-      fontHint: 'Choose a preset or type an installed font name.',
+      fontHint: 'Open the dropdown to search installed fonts, or type a name.',
+      fontBrowse: 'Choose font', fontSearch: 'Search fonts, e.g. Segoe, MiSans, YaHei…',
+      fontCount: 'Installed · {n}', fontPresets: 'Presets', fontEmpty: 'No matching fonts. Try another name.',
+      fontKeys: '↑ ↓ Browse　Enter Select　Esc Cancel', fontLoading: 'Loading installed fonts…',
       hudDisabled: 'Enable log tracking in Combat Augments to show the solar system and combat data.',
       lblTitleBold: 'Bold',
       lblTitleColor: 'Text Color',
@@ -2406,8 +2432,16 @@ table.data-table tr:hover td { background: var(--bg-hover); }
   ];
 
   const COMMON_FONTS = [
-    'Segoe UI', 'Segoe UI Semibold', 'Bahnschrift', 'Cascadia Mono', 'Consolas',
-    'Arial', 'Tahoma', 'Verdana', 'Microsoft YaHei UI', 'Microsoft YaHei', 'SimHei'
+    'Segoe UI', 'Segoe UI Semibold', 'MiSans', 'Microsoft YaHei UI', '微软雅黑', 'Microsoft YaHei',
+    'Noto Sans SC', 'Bahnschrift', 'Bahnschrift Condensed', 'Cascadia Mono', 'Consolas',
+    '等距更纱黑体 SC', 'Arial', 'Arial Black', 'Tahoma', 'Verdana', 'Trebuchet MS', 'Calibri',
+    'Cascadia Code', 'Courier New', 'Georgia', 'Times New Roman', 'Impact', '等线', '黑体', 'SimHei',
+    '宋体', '楷体', '仿宋', 'Noto Serif SC'
+  ];
+
+  const FONT_ALIASES = [
+    ['微软雅黑', 'Microsoft YaHei'], ['黑体', 'SimHei'], ['宋体', 'SimSun'], ['新宋体', 'NSimSun'],
+    ['仿宋', 'FangSong'], ['楷体', 'KaiTi'], ['等线', 'DengXian'], ['等距更纱黑体 SC', 'Sarasa Mono SC']
   ];
 
   const ACCENT_SWATCHES = [
@@ -2698,7 +2732,7 @@ table.data-table tr:hover td { background: var(--bg-hover); }
       snapshot: {
         runtime: {
           engine: 'rust',
-          version: '1.0.11',
+          version: '1.0.12',
           pid: 18420,
           workingSetMb: 16.8,
           robinDllPresent: true,
@@ -2860,6 +2894,8 @@ table.data-table tr:hover td { background: var(--bg-hover); }
     switch (cmd) {
       case 'getState':
         return deepClone(snap);
+      case 'listFonts':
+        return []; // Standalone demo has no native font enumerator.
       case 'updateGlobal':
         deepMerge(snap.global, payload.patch || {});
         break;
@@ -3090,7 +3126,7 @@ table.data-table tr:hover td { background: var(--bg-hover); }
   };
 
   function isUserEditingForm() {
-    if (STORE.isDraggingCanvas || STORE.recordingTarget) return true;
+    if (STORE.isDraggingCanvas || STORE.recordingTarget || document.querySelector('.font-dialog[open]')) return true;
     const el = document.activeElement;
     if (!el) return false;
     const tag = el.tagName;
@@ -3434,7 +3470,7 @@ table.data-table tr:hover td { background: var(--bg-hover); }
         `).join('')}
       </nav>
       <div class="rail-footer">
-        <span class="rail-footer-text mono" style="font-size:10.5px;color:var(--text-muted);padding-left:6px;" title="Author: black meow cat">v${esc(s?.runtime?.version || '1.0.11')} · black meow cat</span>
+        <span class="rail-footer-text mono" style="font-size:10.5px;color:var(--text-muted);padding-left:6px;" title="Author: black meow cat">v${esc(s?.runtime?.version || '1.0.12')} · black meow cat</span>
         <button class="btn xs icon-only" id="collapseRailBtn" type="button" title="${esc(STORE.railCollapsed ? t('expandRail') : t('collapseRail'))}">
           ${icon('panelLeft', 14)}
         </button>
@@ -3990,10 +4026,13 @@ table.data-table tr:hover td { background: var(--bg-hover); }
           </label>
         </div>
         <div class="text-fields">
-          <label class="field">
-            <span class="field-label">${esc(t('lblFontName'))}</span>
-            <input class="input sm" list="fontOptions" maxlength="31" data-style="fontName" value="${esc(style.fontName)}" />
-          </label>
+          <div class="field">
+            <label class="field-label" for="font-${kind}">${esc(t('lblFontName'))}</label>
+            <div class="font-picker">
+              <input id="font-${kind}" class="input sm" maxlength="31" autocomplete="off" spellcheck="false" data-style="fontName" value="${esc(style.fontName)}" />
+              <button type="button" data-browse-font aria-haspopup="dialog" title="${esc(t('fontBrowse'))}" aria-label="${esc(t('fontBrowse') + ' · ' + t(layer.label))}">${icon('chevronDown', 16)}</button>
+            </div>
+          </div>
           <div class="field">
             <span class="field-label">${esc(t('lblFontSize'))}</span>
             <div class="row">
@@ -4040,9 +4079,100 @@ table.data-table tr:hover td { background: var(--bg-hover); }
         </label>
         <div class="field-hint" style="margin-top:8px;">${esc(t('fontHint'))} ${esc(t('stackHint'))}</div>
         ${includeTitle && !combat.enabled && !combat.simulating ? `<p class="field-hint">${esc(t('hudDisabled'))}</p>` : ''}
-        <datalist id="fontOptions">${COMMON_FONTS.map(f => `<option value="${esc(f)}">`).join('')}</datalist>
         ${kinds.map(kind => renderTextLayer(kind, profile, combat)).join('')}
       </div>`;
+  }
+
+  async function openFontDialog(panel) {
+    const kind = panel.dataset.textLayer;
+    const field = panel.querySelector('[data-style="fontName"]');
+    const dialog = document.createElement('dialog');
+    dialog.className = 'modal-box font-dialog';
+    dialog.setAttribute('aria-labelledby', 'fontDialogTitle');
+    dialog.innerHTML = `
+      <div class="row-between">
+        <div class="row"><h3 id="fontDialogTitle">${esc(t('fontBrowse'))} · ${esc(t(TEXT_LAYERS[kind].label))}</h3><span class="badge" aria-live="polite"></span></div>
+        <button class="btn xs" type="button">${esc(t('cancel'))}</button>
+      </div>
+      <div class="palette-input-wrap">${icon('search', 17)}
+        <input autofocus class="palette-input" role="combobox" aria-controls="fontList" aria-expanded="true" aria-label="${esc(t('fontSearch'))}" autocomplete="off" spellcheck="false" placeholder="${esc(t('fontSearch'))}" />
+      </div>
+      <div class="palette-list" id="fontList" role="listbox">${esc(t('fontLoading'))}</div>
+      <footer>${esc(t('fontKeys'))}</footer>`;
+    panel.closest('.text-settings').append(dialog);
+    const search = dialog.querySelector('input');
+    const list = dialog.querySelector('#fontList');
+    dialog.querySelector('button').onclick = () => dialog.close();
+    dialog.onclick = e => {
+      if (e.target !== dialog) return;
+      const r = dialog.getBoundingClientRect();
+      if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) dialog.close();
+    };
+    dialog.onclose = () => dialog.remove();
+    dialog.showModal();
+
+    // Fetch once per opening, not on each telemetry snapshot or keystroke.
+    const installed = await sendCmd('listFonts').catch(() => []);
+    if (!dialog.isConnected || !dialog.open) return;
+    const names = installed.length ? installed : COMMON_FONTS;
+    const key = name => name.toLowerCase().replace(/\s+/g, '');
+    const current = key(field.value);
+    const preferred = [current, ...COMMON_FONTS.map(key)];
+    const choices = names.map(name => {
+      const id = key(name);
+      const alias = FONT_ALIASES.find(pair => pair.some(n => key(n) === id));
+      const rank = preferred.indexOf(id);
+      return { name, id, rank: rank < 0 ? preferred.length : rank, terms: alias ? alias.map(key) : [id] };
+    }).sort((a, b) => a.rank - b.rank);
+    const sample = { title: 'EVE - Pilot 07 · 星河', system: '1-GBBP · Jita · 吉他', combat: 'IN 148/s   OUT 932/s' }[kind];
+    const bold = panel.querySelector('[data-style="bold"]').checked;
+    let selected = -1;
+    function highlight(index) {
+      list.children[selected]?.classList.remove('selected');
+      selected = index;
+      const row = list.children[selected];
+      row.classList.add('selected');
+      row.scrollIntoView({ block: 'nearest' });
+      search.setAttribute('aria-activedescendant', row.id);
+    }
+    function choose(row) {
+      if (!row?.dataset.font) return;
+      field.value = row.dataset.font;
+      dialog.close();
+      field.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+    function filter() {
+      const query = key(search.value);
+      const matches = choices.filter(item => item.terms.some(term => term.includes(query)));
+      if (query) matches.sort((a, b) => Number(b.terms.includes(query)) - Number(a.terms.includes(query)));
+      dialog.querySelector('.badge').textContent = installed.length ? t('fontCount', { n: matches.length }) : t('fontPresets');
+      selected = -1;
+      search.removeAttribute('aria-activedescendant');
+      list.scrollTop = 0;
+      if (!matches.length) { list.textContent = t('fontEmpty'); return; }
+      list.innerHTML = matches.map(({ name, id }, i) => `
+        <button type="button" class="palette-item" tabindex="-1" role="option" aria-selected="${id === current}" id="fontRow${i}" data-font="${esc(name)}">
+          <span title="${esc(name)}">${esc(name)}</span><span class="font-sample" aria-hidden="true">${esc(sample)}</span>
+          ${id === current ? icon('check', 16) : ''}
+        </button>`).join('');
+      for (const row of list.children) {
+        const preview = row.querySelector('.font-sample');
+        preview.style.fontFamily = `"${CSS.escape(row.dataset.font)}", "Segoe UI", sans-serif`;
+        preview.style.fontWeight = bold ? '700' : '400';
+      }
+      highlight(0);
+    }
+    list.onclick = e => choose(e.target.closest('[data-font]'));
+    search.oninput = filter;
+    search.onkeydown = e => {
+      if (e.isComposing || selected < 0) return;
+      if (e.key === 'Enter') { e.preventDefault(); choose(list.children[selected]); }
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        highlight(clamp(selected + (e.key === 'ArrowDown' ? 1 : -1), 0, list.children.length - 1));
+      }
+    };
+    filter();
   }
 
   function patchCombat(sub) {
@@ -4061,6 +4191,7 @@ table.data-table tr:hover td { background: var(--bg-hover); }
     };
     root.querySelectorAll('[data-text-layer]').forEach(panel => {
       const kind = panel.dataset.textLayer;
+      panel.querySelector('[data-browse-font]').onclick = () => openFontDialog(panel);
       const apply = (patch, commit) => {
         if (kind === 'title') {
           deepMerge(STORE.state.profile, patch);
@@ -5901,7 +6032,7 @@ table.data-table tr:hover td { background: var(--bg-hover); }
           </div>
           <div class="inset-box" style="padding:10px 12px;">
             <div style="font-size:11px;color:var(--text-muted);">${esc(t('aboutVersionLabel'))}</div>
-            <div class="mono" style="font-weight:700;font-size:13.5px;margin-top:3px;">v${esc(s?.runtime?.version || '1.0.11')}</div>
+            <div class="mono" style="font-weight:700;font-size:13.5px;margin-top:3px;">v${esc(s?.runtime?.version || '1.0.12')}</div>
           </div>
           <div class="inset-box" style="padding:10px 12px;">
             <div style="font-size:11px;color:var(--text-muted);">${esc(t('aboutLicenseLabel'))}</div>
@@ -6189,6 +6320,7 @@ table.data-table tr:hover td { background: var(--bg-hover); }
 
   // Global keyboard shortcuts: Hotkey Recorder, Ctrl+K, Escape
   window.addEventListener('keydown', (e) => {
+    if (e.target.closest?.('.font-dialog')) return;
     // 1. Active Hotkey Recorder takes absolute precedence
     if (STORE.recordingTarget) {
       e.preventDefault();

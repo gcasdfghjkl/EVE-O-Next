@@ -2,9 +2,9 @@
 
 > **纯 Rust 原生单文件 EVE Online 多开实时预览、瞬时热键轮换与战术增强工具（Windows 10 / 11 x64）**
 >
-> **Author**: `black meow cat` · **Version**: `v1.0.11` · **License**: `WTFPL`
+> **Author**: `black meow cat` · **Version**: `v1.0.12` · **License**: `WTFPL`
 
-[![Version](https://img.shields.io/badge/version-v1.0.11-38bdf8?style=flat-square)](https://github.com/gcasdfghjkl/EVE-O-Next/releases)
+[![Version](https://img.shields.io/badge/version-v1.0.12-38bdf8?style=flat-square)](https://github.com/gcasdfghjkl/EVE-O-Next/releases)
 [![Engine](https://img.shields.io/badge/engine-100%25%20Pure%20Rust%20x64-f97316?style=flat-square)](https://www.rust-lang.org/)
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%20%2F%2011%20x64-0ea5e9?style=flat-square)](#快速上手-quick-start)
 [![Footprint](https://img.shields.io/badge/single--file-~1.47%20MB%20EXE-10b981?style=flat-square)](#性能与资源指标实测)
@@ -48,6 +48,7 @@
 - 缩略图使用逐像素透明合成与圆角描边，显示**承伤 DPS、输出 DPS、遥修速率、当前星系与最新伤害事件**；受击时支持渐变或闪烁警报。
 - 在「预览与标题 → 缩略图文字」里可分别开关标题、星系和战斗文字，独立调整字体、字号、粗体、颜色、描边、九宫格位置和 X/Y 偏移。描边宽度设为 0 即可关闭。标题随当前配置保存，星系和战斗文字各自全局保存；隐藏战斗文字不会关闭日志跟踪或受击警报。
 - 「高清文字（4× 采样）」默认开启，三组文字都按横纵各 4 倍绘制后缩回原尺寸，单独增强细笔画对比度。关闭可切回原版。设置页仅模拟布局，请在实际缩略图上比较效果；192×108、11 磅时建议先试 1 像素描边。
+- 点击字体名称右侧的下拉箭头，搜索 Windows 已安装字体并比较字样。当前字体和常用字体排在前面，支持方向键、Enter 选用、Esc 取消；仍可直接输入字体名。安装新字体后重新打开选择器即可刷新列表。
 - 点击「对齐到标题」只复制标题的位置和偏移，不改变字体和颜色。同一位置从上到下按标题、星系、战斗数据排列。旧版共用的字体、字号与描边会自动复制给星系，原先跟随战斗的星系会保留升级时的位置，之后可独立调整。
 - 星系名称按日志原文显示。建议在「战斗增强」中选择 `Documents\EVE\logs`，同时读取游戏日志和本地频道；也可单独选择 `Gamelogs` 或 `Chatlogs`。每个角色按事件时间更新，同秒优先采用本地频道确认，普通跃迁不会更改星系。
 
@@ -155,7 +156,7 @@ EVE-O-Next/
 
 ## English Summary
 
-**EVE-O Next (`v1.0.11`)** by **`black meow cat`** is a clean-room, **100% pure native Rust (`x86_64`)** single-file (`~1.5 MB`) multi-client preview manager and instant hotkey switcher for *EVE Online* on Windows 10/11:
+**EVE-O Next (`v1.0.12`)** by **`black meow cat`** is a clean-room, **100% pure native Rust (`x86_64`)** single-file (`~1.5 MB`) multi-client preview manager and instant hotkey switcher for *EVE Online* on Windows 10/11:
 
 - **Zero `.NET` runtime, zero loose DLLs, zero SQLite disk bloat (`0 MB`), and zero idle WebView2 RAM** (`msedgewebview2.exe` processes completely terminate when closed to the system tray, leaving `~2 MB` idle / `~10.8 MB` with 7 live DWM thumbnails).
 - **Deterministic multi-monitor borderless-fullscreen hotkey cycling** with burst queue coalescing, `< 0.3 ms` synchronous active-border repainting, dedicated low-level keyboard/mouse hook thread, and full mouse middle/side button support.
