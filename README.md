@@ -2,6 +2,29 @@
 
 **English** · [简体中文](./README.zh-CN.md)
 
+## Performance with 7 live EVE clients
+
+| Preview tool in the system tray | EVE-O Preview Asuna 10.1.0.34 | EVE-O Next 1.1.0 | Reduction |
+| --- | ---: | ---: | ---: |
+| Average CPU | 1.616% | **0.074%** | **95.4%** |
+| Private working set | 178.26 MiB | **8.66 MiB** | **95.1%** |
+| Private bytes | 348.48 MiB | **12.06 MiB** | **96.5%** |
+| Total working set | 384.79 MiB | **40.85 MiB** | **89.4%** |
+| CPU, 95th percentile | 1.902% | **0.149%** | **92.1%** |
+
+Both tools kept seven thumbnails visible with settings closed. These figures cover the preview tools and their child processes, not the games or their frame rates.
+
+<details>
+<summary>Test setup and limitations · December 30, 2026</summary>
+
+- Windows 11, Ryzen 7 9800X3D (16 logical processors), RTX 5080. Both tools used 192 × 108 previews and a 500 ms interval, with combat logs on and FPS limiting off.
+- One run per tool, one after the other: 31 samples over about 60 seconds each. CPU is the share of total machine capacity. Memory figures are averages. Asuna's sidecar is included; EVE, Robin inside the game, DWM and GPU usage are excluded.
+- Next used grouped previews, automatic CPU affinity and aspect-ratio locking; Asuna did not. In-game activity varied. This was a comparison of two real setups, not a controlled benchmark of the latest release.
+
+</details>
+
+## Overview
+
 Keep your EVE Online clients in view without cycling through Alt+Tab. Click a live thumbnail to focus a pilot, use a hotkey to step through a fleet, or drag a whole group of previews onto a second monitor.
 
 **[Download for Windows x64](https://github.com/gcasdfghjkl/EVE-O-Next/releases/latest/download/eve-o-next.exe)** · [Release notes & checksums](https://github.com/gcasdfghjkl/EVE-O-Next/releases/latest) · [Quick start](#quick-start)
