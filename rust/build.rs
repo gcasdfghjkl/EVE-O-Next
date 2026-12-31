@@ -84,8 +84,17 @@ fn version_blob() -> Vec<u8> {
             push_u32(b, value);
         }
         node(b, "StringFileInfo", 0, 1, |b| node(b, "040904B0", 0, 1, |b| {
-            for (key, value) in [("FileVersion", version), ("ProductVersion", version),
-                                 ("ProductName", "EVE-O Next"), ("FileDescription", "EVE-O Next")] {
+            for (key, value) in [
+                ("FileVersion", version),
+                ("ProductVersion", version),
+                ("ProductName", "EVE-O Next"),
+                ("FileDescription", "EVE-O Next - EVE Online multi-client window manager"),
+                ("CompanyName", env!("CARGO_PKG_AUTHORS")),
+                ("LegalCopyright", concat!("Copyright © 2026 ", env!("CARGO_PKG_AUTHORS"))),
+                ("InternalName", env!("CARGO_PKG_NAME")),
+                ("OriginalFilename", concat!(env!("CARGO_PKG_NAME"), ".exe")),
+                ("Comments", env!("CARGO_PKG_REPOSITORY")),
+            ] {
                 node(b, key, value.encode_utf16().count() as u16 + 1, 1, |b| utf16(b, value));
             }
         }));
